@@ -1,0 +1,156 @@
+"""Tkinter commands for isolated research workers; no heavy imports in the GUI."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from tkinter import filedialog, messagebox, simpledialog
+
+
+def research_command(operation, args):
+    prefix = ([sys.executable, '--research-worker'] if getattr(sys, 'frozen', False)
+              else [sys.executable, '-u', str(Path(__file__).with_name('research_worker.py'))])
+    return prefix + [operation, *map(str, args)]
+
+
+def research_cloud(directory):
+    if directory is None:
+        return None
+    for folder, name, status in ((directory/'merge', 'merged.ply', 'qc_passed_not_validated'),
+                                 (directory, 'cleaned.ply', 'processed_not_validated')):
+        try:
+            report = json.loads((folder/'report.json').read_text(encoding='utf-8'))
+            if report.get('status') == status and (folder/name).is_file():
+                return folder/name
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None
+
+
+class ResearchMixin:
+    def research_busy(self):
+        return self.process or self.installing or self.detecting_hardware
+
+    def research_destination(self, operation):
+        parent = filedialog.askdirectory(title='Папка для нового результата', parent=self.root)
+        return Path(parent)/f'{operation}-{uuid.uuid4().hex}' if parent else None
+
+    def research_pick_ply(self, title):
+        return filedialog.askopenfilename(title=title, filetypes=[('Binary PLY', '*.ply')], parent=self.root)
+
+    def import_video(self):
+        if self.research_busy():
+            return
+        source = filedialog.askopenfilename(title='Обычное перспективное видео', parent=self.root,
+                    filetypes=[('Видео', '*.mp4 *.mov *.avi *.mkv'), ('Все файлы', '*')])
+        if not source:
+            return
+        out = self.research_destination('video')
+        if out is not None:
+            self.start_research('video', out, [source, out])
+
+    def merge_scans(self):
+        if self.research_busy():
+            return
+        source = self.research_pick_ply('Исходное облако A (будет преобразовано)')
+        if not source:
+            return
+        target = self.research_pick_ply('Опорное облако B (система координат результата)')
+        if not target:
+            return
+        auto = messagebox.askyesnocancel('Регистрация', 'Да: автоматическая регистрация (известный масштаб).\nНет: загрузить готовый JSON преобразования A → B.', parent=self.root)
+        if auto is None:
+            return
+        distance = simpledialog.askfloat('Допуск', 'Расстояние для проверки перекрытия в единицах B (не обязательно метры).', parent=self.root, minvalue=1e-12)
+        if distance is None:
+            return
+        fraction = simpledialog.askfloat('Перекрытие', 'Минимальное перекрытие в обе стороны (доля 0–1).', initialvalue=.3, minvalue=.01, maxvalue=1, parent=self.root)
+        if fraction is None:
+            return
+        if auto:
+            scale = simpledialog.askfloat('Масштаб', 'Известный коэффициент масштаба A → B. 1 только при одинаковом масштабе.', initialvalue=1, minvalue=1e-12, parent=self.root)
+            if scale is None:
+                return
+            extra = ['--source-scale', scale]
+        else:
+            transform = filedialog.askopenfilename(title='JSON преобразования именно A → B', filetypes=[('JSON', '*.json')], parent=self.root)
+            if not transform:
+                return
+            extra = ['--transform', transform]
+        out = self.research_destination('merge')
+        if out is not None:
+            self.start_research('merge', out, [source, target, out, '--distance', distance, '--min-overlap', fraction, *extra])
+
+    def cleanup_scan(self):
+        if self.research_busy():
+            return
+        source = self.research_pick_ply('Облако для очистки (оригинал не изменится)')
+        if not source:
+            return
+        voxel = simpledialog.askfloat('Прореживание', 'Размер вокселя в единицах облака; 0 отключает прореживание.', initialvalue=0, minvalue=0, parent=self.root)
+        if voxel is None:
+            return
+        radius = simpledialog.askfloat('Фильтр выбросов', 'Радиус поиска соседей; 0 отключает фильтр. Может удалить мелкие детали.', initialvalue=0, minvalue=0, parent=self.root)
+        if radius is None:
+            return
+        neighbors = 3
+        if radius > 0:
+            neighbors = simpledialog.askinteger('Фильтр выбросов', 'Минимальное число других точек в радиусе.', initialvalue=3, minvalue=1, parent=self.root)
+            if neighbors is None:
+                return
+        out = self.research_destination('clean')
+        if out is not None:
+            self.start_research('clean', out, [source, out, '--voxel', voxel, '--radius', radius, '--min-neighbors', neighbors])
+
+    def start_research(self, operation, out, args):
+        if self.research_busy():
+            return
+        cancel_dir = tempfile.TemporaryDirectory(prefix='spatial-research-cancel-')
+        try:
+            self.process = subprocess.Popen(research_command(operation, args), stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+                env={**os.environ, 'PYTHONUTF8':'1'}, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except OSError as error:
+            cancel_dir.cleanup()
+            messagebox.showerror('Не удалось запустить', str(error), parent=self.root)
+            return
+        self.cancel_dir = cancel_dir
+        self.cancel_file = Path(cancel_dir.name)/'cancel'
+        self.result_dir = out
+        self.current_task = 'research-' + operation
+        self.cancel_requested = self.close_after_cancel = False
+        for button in (self.start_button, self.open_button, self.preview_button, self.mesh_button,
+                       self.texture_button, self.install_button, self.install_cl_button, self.auto_button):
+            button.configure(state='disabled')
+        self.cancel_button.configure(state='normal')
+        self.status.set('Экспериментальная обработка на CPU…')
+        self.append_log(f'\nРезультат: {out}\n')
+        self.progress.start(15)
+        threading.Thread(target=self.consume, args=(self.process,), daemon=True).start()
+
+    def finish_research(self, task, code):
+        if self.cancel_requested or code == 130:
+            self.preview_button.configure(state='disabled')
+            self.status.set('Обработка остановлена. Возможны частичные файлы.')
+            return
+        if code == 0 and task == 'research-video':
+            try:
+                manifest = json.loads((self.result_dir/'manifest.json').read_text(encoding='utf-8'))
+                count = int(manifest['selected_frames'])
+                if count < 1 or not (self.result_dir/'images').is_dir():
+                    raise ValueError('missing frames')
+                self.images.set(str(self.result_dir/'images'))
+                self.status.set(f'Извлечено кадров: {count}. Проверьте набор и запустите реконструкцию.')
+                return
+            except (OSError, ValueError, KeyError):
+                pass
+        if code == 0 and research_cloud(self.result_dir) is not None:
+            self.preview_button.configure(state='normal')
+            self.status.set('Облако готово для визуальной проверки; точность не подтверждена.')
+            return
+        self.preview_button.configure(state='disabled')
+        self.status.set('Экспериментальная обработка не завершена — смотрите журнал')
+        messagebox.showerror('Ошибка обработки', 'Проверьте журнал и исходные данные.', parent=self.root)
