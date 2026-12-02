@@ -4,10 +4,21 @@ import json
 from pathlib import Path
 
 
-def run_merge(source, target, output, *, distance, min_overlap, source_scale=1.0, transform=None):
+def run_merge(source, target, output, *, distance, min_overlap, source_scale=1.0, transform=None,
+              control_pairs=None, estimate_scale=False):
     from auto_registration import run
     from merge_clouds import merge
     output = Path(output)
+    if estimate_scale and control_pairs is None:
+        raise ValueError('Scale estimation requires manual control pairs')
+    if control_pairs is not None:
+        if transform is not None or source_scale != 1.0:
+            raise ValueError('Manual controls cannot be combined with a transform or known scale')
+        from manual_controls import manual_report
+        manual_report(source, target, json.loads(control_pairs), output,
+                      threshold=distance, estimate_scale=estimate_scale)
+        return merge(source, target, output / 'transform.json', output / 'merge',
+                     source_frame='A', target_frame='B', distance=distance, min_overlap=min_overlap)
     if transform is None:
         output.mkdir(exist_ok=False)
         transform = output / 'transform.json'
@@ -34,7 +45,10 @@ def main(argv=None):
     combined.add_argument('--distance', type=float, required=True)
     combined.add_argument('--min-overlap', type=float, required=True)
     combined.add_argument('--source-scale', type=float, default=1.0)
-    combined.add_argument('--transform', type=Path)
+    method = combined.add_mutually_exclusive_group()
+    method.add_argument('--transform', type=Path)
+    method.add_argument('--control-pairs', help='JSON array of paired A/B XYZ rows')
+    combined.add_argument('--estimate-scale', action='store_true')
     cleanup = sub.add_parser('clean')
     cleanup.add_argument('source', type=Path)
     cleanup.add_argument('output', type=Path)

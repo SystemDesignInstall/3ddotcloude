@@ -51,6 +51,25 @@ class ResearchWorkerTests(unittest.TestCase):
         self.assertEqual([digest(a), digest(b)], before)
         self.invoke('clean', out/'merge'/'merged.ply', clean, expected=1)
 
+    def test_manual_scale_and_merge(self):
+        a, b = self.root/'a.ply', self.root/'b.ply'
+        points = np.random.default_rng(42).uniform(-2, 2, (1000,3))
+        r = np.array([[0,-1,0],[1,0,0],[0,0,1]])
+        target = 2.5 * (points @ r.T) + [4,-2,1]
+        write_cloud(a, points[:800]); write_cloud(b, target[200:])
+        pairs = np.column_stack((points[200:208], target[200:208])).tolist()
+        out = self.root/'manual result'
+        self.invoke('merge', a, b, out, '--distance', '.001', '--min-overlap', '.7',
+                    '--control-pairs', json.dumps(pairs), '--estimate-scale')
+        report = json.loads((out/'transform.json').read_text())
+        self.assertAlmostEqual(report['scale'], 2.5)
+        self.assertEqual(report['cloud_sha256'], {'source':digest(a),'target':digest(b)})
+        self.assertEqual(json.loads((out/'merge'/'report.json').read_text())['merged_points'], 1600)
+        b.write_bytes(b.read_bytes()+b'x')
+        self.invoke('merge', a, b, self.root/'invalid', '--distance', '.001', '--min-overlap', '.7',
+                    '--transform', out/'transform.json', expected=1)
+        self.assertFalse((self.root/'invalid'/'merge').exists())
+
     def test_video(self):
         source = self.root/'clip.avi'
         writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*'MJPG'), 10, (160,120))

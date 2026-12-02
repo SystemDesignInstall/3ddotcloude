@@ -118,8 +118,8 @@ def merge(source, target, transform, output, *, source_frame, target_frame,
     hashes = [digest(p) for p in (source,target,transform)]
     report = json.loads(transform.read_bytes())
     m,r = validate_transform(report,source_frame,target_frame)
-    if report.get('schema') == 'spatial.research.auto-registration.v1' and report.get('cloud_sha256') != dict(zip(('source','target'), hashes[:2])):
-        raise ValueError('Automatic transform cloud hash mismatch')
+    if (report.get('schema') == 'spatial.research.auto-registration.v1' or 'cloud_sha256' in report) and report.get('cloud_sha256') != dict(zip(('source','target'), hashes[:2])):
+        raise ValueError('Transform cloud hash mismatch')
     a,at,_ = read_ply(source,point_limit)
     b,bt,hints = read_ply(target,point_limit)
     if at != bt:

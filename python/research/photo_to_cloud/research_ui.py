@@ -7,7 +7,9 @@ import sys
 import tempfile
 import threading
 import uuid
-from tkinter import filedialog, messagebox, simpledialog
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from manual_controls import parse_pairs
 
 
 def research_command(operation, args):
@@ -28,6 +30,25 @@ def research_cloud(directory):
         except (OSError, ValueError, AttributeError):
             continue
     return None
+
+
+class ControlPairsDialog(simpledialog.Dialog):
+    def body(self, master):
+        ttk.Label(master, text='Одна строка — пара одной и той же физической точки: Ax Ay Az Bx By Bz.\n4–64 пары, не в одной плоскости; десятичная точка.\nКоординаты из исходных PLY, без изменения их положения.', justify='left').pack(anchor='w', pady=6)
+        self.entry = tk.Text(master, width=68, height=12, wrap='none')
+        self.entry.pack(fill='both', expand=True)
+        return self.entry
+
+    def validate(self):
+        try:
+            self.pairs = parse_pairs(self.entry.get('1.0', 'end'))
+            return True
+        except ValueError as error:
+            messagebox.showerror('Некорректные точки', str(error), parent=self)
+            return False
+
+    def apply(self):
+        self.result = self.pairs
 
 
 class ResearchMixin:
@@ -61,7 +82,7 @@ class ResearchMixin:
         target = self.research_pick_ply('Опорное облако B (система координат результата)')
         if not target:
             return
-        auto = messagebox.askyesnocancel('Регистрация', 'Да: автоматическая регистрация (известный масштаб).\nНет: загрузить готовый JSON преобразования A → B.', parent=self.root)
+        auto = messagebox.askyesnocancel('Регистрация', 'Да: автоматическая регистрация (известный масштаб).\nНет: контрольные точки или готовый JSON A → B.', parent=self.root)
         if auto is None:
             return
         distance = simpledialog.askfloat('Допуск', 'Расстояние для проверки перекрытия в единицах B (не обязательно метры).', parent=self.root, minvalue=1e-12)
@@ -76,10 +97,24 @@ class ResearchMixin:
                 return
             extra = ['--source-scale', scale]
         else:
-            transform = filedialog.askopenfilename(title='JSON преобразования именно A → B', filetypes=[('JSON', '*.json')], parent=self.root)
-            if not transform:
+            manual = messagebox.askyesnocancel('Ручная регистрация', 'Да: ввести пары XYZ.\nНет: загрузить готовый JSON преобразования.', parent=self.root)
+            if manual is None:
                 return
-            extra = ['--transform', transform]
+            if manual:
+                pairs = ControlPairsDialog(self.root, title='Контрольные точки A → B').result
+                if pairs is None:
+                    return
+                estimate = messagebox.askyesnocancel('Масштаб', 'Да: вычислить относительный масштаб по контрольным точкам (Sim3).\nНет: одинаковые масштабы (SE3).', parent=self.root)
+                if estimate is None:
+                    return
+                extra = ['--control-pairs', json.dumps(pairs, allow_nan=False, separators=(',', ':'))]
+                if estimate:
+                    extra.append('--estimate-scale')
+            else:
+                transform = filedialog.askopenfilename(title='JSON преобразования именно A → B', filetypes=[('JSON', '*.json')], parent=self.root)
+                if not transform:
+                    return
+                extra = ['--transform', transform]
         out = self.research_destination('merge')
         if out is not None:
             self.start_research('merge', out, [source, target, out, '--distance', distance, '--min-overlap', fraction, *extra])
