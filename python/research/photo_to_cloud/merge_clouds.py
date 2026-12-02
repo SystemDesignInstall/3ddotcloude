@@ -79,7 +79,7 @@ def xyz(data, names=NAMES):
 
 
 def validate_transform(report, source_frame, target_frame):
-    if (report.get('schema') != 'spatial.research.control-registration.v1' or
+    if (report.get('schema') not in ('spatial.research.control-registration.v1', 'spatial.research.auto-registration.v1') or
         report.get('status') != 'proposed' or report.get('direction') != 'source_to_target' or
         report.get('source_frame') != source_frame or report.get('target_frame') != target_frame or
         source_frame == target_frame or not source_frame.strip() or not target_frame.strip()):
@@ -118,6 +118,8 @@ def merge(source, target, transform, output, *, source_frame, target_frame,
     hashes = [digest(p) for p in (source,target,transform)]
     report = json.loads(transform.read_bytes())
     m,r = validate_transform(report,source_frame,target_frame)
+    if report.get('schema') == 'spatial.research.auto-registration.v1' and report.get('cloud_sha256') != dict(zip(('source','target'), hashes[:2])):
+        raise ValueError('Automatic transform cloud hash mismatch')
     a,at,_ = read_ply(source,point_limit)
     b,bt,hints = read_ply(target,point_limit)
     if at != bt:
