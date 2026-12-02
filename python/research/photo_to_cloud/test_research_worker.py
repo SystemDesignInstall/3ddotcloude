@@ -99,6 +99,19 @@ class ResearchWorkerTests(unittest.TestCase):
         from merge_clouds import xyz
         np.testing.assert_allclose(xyz(data),np.concatenate(list(sets.values())),atol=1e-12)
 
+    def test_auto_session_project(self):
+        from test_auto_sessions import fixture
+        from merge_clouds import xyz
+        paths, sets = fixture(self.root)
+        out = self.root/'auto session result'
+        self.invoke('auto-sessions',out,*paths,'--distance','.001','--min-overlap','.7',
+                    '--translation-limit','.001','--rotation-limit-deg','.01')
+        report = json.loads((out/'merge'/'report.json').read_text())
+        self.assertEqual(report['merged_points'],2400)
+        self.assertEqual(report['independent_cycles'],1)
+        data,_,_=read_ply(out/'merge'/'merged.ply',3000)
+        np.testing.assert_allclose(xyz(data),np.concatenate(sets),atol=1e-10)
+
     def test_video(self):
         source = self.root/'clip.avi'
         writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*'MJPG'), 10, (160,120))

@@ -138,6 +138,11 @@ class ResearchMixin:
     def export_session_project(self):
         if self.research_busy():
             return
+        automatic = messagebox.askyesnocancel('Проект из PLY', 'Да: автоматически найти связи (2–8 облаков одинакового масштаба).\nНет: загрузить готовый JSON проекта.', parent=self.root)
+        if automatic is None:
+            return
+        if automatic:
+            return self.auto_session_project()
         manifest = filedialog.askopenfilename(title='JSON проекта с готовыми связями между сканами', parent=self.root,
                                               filetypes=[('JSON', '*.json')])
         if not manifest:
@@ -152,6 +157,49 @@ class ResearchMixin:
         out = self.research_destination('sessions')
         if out is not None:
             self.start_research('sessions', out, [manifest, out, '--distance', distance, '--min-overlap', fraction])
+
+    def auto_session_project(self):
+        if self.research_busy():
+            return
+        clouds = filedialog.askopenfilenames(title='Выберите 2–8 PLY одинакового масштаба', parent=self.root,
+                                              filetypes=[('Binary PLY','*.ply')])
+        if not clouds:
+            return
+        if not 2 <= len(clouds) <= 8:
+            messagebox.showerror('Количество сканов','Выберите от 2 до 8 облаков.',parent=self.root)
+            return
+        anchor = simpledialog.askinteger('Опорный скан',
+            '\n'.join(f'{i+1}: {Path(path).name}' for i,path in enumerate(clouds)),
+            initialvalue=1,minvalue=1,maxvalue=len(clouds),parent=self.root)
+        if anchor is None:
+            return
+        clouds = [clouds[anchor-1]] + [p for i,p in enumerate(clouds) if i!=anchor-1]
+        distance = simpledialog.askfloat('Допуск', 'Расстояние проверки в общих единицах облаков.',
+                                         parent=self.root,minvalue=1e-12)
+        if distance is None:
+            return
+        fraction = simpledialog.askfloat('Перекрытие','Минимальная доля перекрытия каждой пары в обе стороны.',
+                                         initialvalue=.3,minvalue=.01,maxvalue=1,parent=self.root)
+        if fraction is None:
+            return
+        translation = simpledialog.askfloat('Замыкание цикла','Допустимая ошибка смещения начала координат в общих единицах.',
+                                            initialvalue=distance,minvalue=1e-12,parent=self.root)
+        if translation is None:
+            return
+        rotation = simpledialog.askfloat('Замыкание цикла','Допустимая ошибка поворота в градусах.',
+                                         initialvalue=.5,minvalue=1e-8,maxvalue=180,parent=self.root)
+        if rotation is None:
+            return
+        weak = messagebox.askyesnocancel('Связи без замкнутого цикла','Разрешить связи без независимого цикла?\nДа: допускается цепочка сканов, нужна ручная проверка.\nНет: только граф без мостов.',parent=self.root)
+        if weak is None:
+            return
+        out = self.research_destination('auto-sessions')
+        if out is not None:
+            args = [out,*clouds,'--distance',distance,'--min-overlap',fraction,
+                    '--translation-limit',translation,'--rotation-limit-deg',rotation]
+            if weak:
+                args.append('--allow-bridges')
+            self.start_research('auto-sessions',out,args)
 
     def cleanup_scan(self):
         if self.research_busy():

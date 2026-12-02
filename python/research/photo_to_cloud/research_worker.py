@@ -62,6 +62,14 @@ def main(argv=None):
     sessions.add_argument('output', type=Path)
     sessions.add_argument('--distance', required=True, type=float)
     sessions.add_argument('--min-overlap', required=True, type=float)
+    automatic = sub.add_parser('auto-sessions')
+    automatic.add_argument('output', type=Path)
+    automatic.add_argument('clouds', type=Path, nargs='+')
+    automatic.add_argument('--distance', required=True, type=float)
+    automatic.add_argument('--min-overlap', required=True, type=float)
+    automatic.add_argument('--translation-limit', required=True, type=float)
+    automatic.add_argument('--rotation-limit-deg', required=True, type=float)
+    automatic.add_argument('--allow-bridges', action='store_true')
     cleanup = sub.add_parser('clean')
     cleanup.add_argument('source', type=Path)
     cleanup.add_argument('output', type=Path)
@@ -77,6 +85,9 @@ def main(argv=None):
             report = {k: v for k, v in report.items() if k != 'frames'}
         elif operation == 'merge':
             report = run_merge(**args)
+        elif operation == 'auto-sessions':
+            from auto_sessions import discover
+            report = discover(**args)
         elif operation == 'sessions':
             from session_export import export_sessions
             report = export_sessions(**args)
