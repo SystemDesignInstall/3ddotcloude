@@ -1,4 +1,4 @@
-"""Experimental rigid registration from local distance signatures and ICP."""
+"""Experimental registration from local distance signatures, optional scale proposal and ICP."""
 import argparse
 import json
 from pathlib import Path
@@ -31,7 +31,8 @@ def apply(points, m):
 
 
 def register_auto(source, target, *, distance, min_overlap, keypoints=10000,
-                  trials=1000, iterations=30, source_scale=1.0, seed=42):
+                  trials=1000, iterations=30, source_scale=1.0, seed=42,
+                  auto_scale=False, min_scale=0.01, max_scale=100.0):
     a, b = np.asarray(source, dtype=float), np.asarray(target, dtype=float)
     if any(p.ndim != 2 or p.shape[1] != 3 or len(p) < 13 or not np.isfinite(p).all() for p in (a, b)):
         raise ValueError('Need at least 13 finite XYZ points per cloud')
@@ -39,6 +40,14 @@ def register_auto(source, target, *, distance, min_overlap, keypoints=10000,
         raise ValueError('Invalid registration settings')
     if not 13 <= keypoints <= 50000 or not 1 <= trials <= 10000 or not 0 <= iterations <= 100:
         raise ValueError('Invalid computational limits')
+    scale_evidence = None
+    if auto_scale:
+        if source_scale != 1.0:
+            raise ValueError('Do not combine explicit source scale and automatic scale estimation')
+        from scale_hint import propose_scale
+        scale_evidence = propose_scale(a, b, min_scale=min_scale, max_scale=max_scale,
+                                       keypoints=keypoints, seed=seed)
+        source_scale = scale_evidence['scale']
     a = a * source_scale
     if not np.isfinite(a).all():
         raise ValueError('Scaled points overflow')
@@ -94,6 +103,7 @@ def register_auto(source, target, *, distance, min_overlap, keypoints=10000,
         raise ValueError('Bidirectional overlap below required minimum')
     m[:3, :3] *= source_scale
     return dict(model='SE3' if source_scale == 1 else 'Sim3', scale=source_scale,
+                scale_estimation=scale_evidence,
                 matrix=m.tolist(), feature_matches=len(x), feature_inliers=best[0][0],
                 initial_qc=initial, final_qc=final, icp_iterations_retained=done,
                 distance_target_units=distance, minimum_overlap=min_overlap,
@@ -116,7 +126,7 @@ def run(source, target, output, *, source_frame, target_frame, point_limit=50000
                   direction='source_to_target', source_frame=source_frame, target_frame=target_frame,
                   cloud_sha256=dict(zip(('source', 'target'), hashes)), numpy=np.__version__,
                   scipy=scipy.__version__, method='local_distance_signature_ransac_icp',
-                  limitations=['Known scale required; no automatic scale estimation',
+                  limitations=['Automatic scale, when enabled, is a relative proposal; not metric calibration',
                                'Similar sampling density required; repetitive surfaces may be ambiguous',
                                'Nearest-neighbor QC is not independent metric validation'])
     payload = json.dumps(report, indent=2, allow_nan=False) + '\n'
@@ -133,7 +143,11 @@ def main():
     p.add_argument('--target-frame', required=True)
     p.add_argument('--distance', type=float, required=True)
     p.add_argument('--min-overlap', type=float, required=True)
-    p.add_argument('--source-scale', type=float, default=1.0)
+    method = p.add_mutually_exclusive_group()
+    method.add_argument('--source-scale', type=float, default=1.0)
+    method.add_argument('--auto-scale', action='store_true')
+    p.add_argument('--min-scale', type=float, default=.01)
+    p.add_argument('--max-scale', type=float, default=100.)
     p.add_argument('--keypoints', type=int, default=10000)
     p.add_argument('--trials', type=int, default=1000)
     p.add_argument('--iterations', type=int, default=30)

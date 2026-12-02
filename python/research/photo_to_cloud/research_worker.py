@@ -5,10 +5,13 @@ from pathlib import Path
 
 
 def run_merge(source, target, output, *, distance, min_overlap, source_scale=1.0, transform=None,
-              control_pairs=None, estimate_scale=False):
+              control_pairs=None, estimate_scale=False, auto_scale=False,
+              min_scale=.01, max_scale=100.):
     from auto_registration import run
     from merge_clouds import merge
     output = Path(output)
+    if auto_scale and (transform is not None or control_pairs is not None or source_scale != 1.0):
+        raise ValueError('Automatic scale cannot be combined with manual controls, transform or explicit scale')
     if estimate_scale and control_pairs is None:
         raise ValueError('Scale estimation requires manual control pairs')
     if control_pairs is not None:
@@ -23,7 +26,8 @@ def run_merge(source, target, output, *, distance, min_overlap, source_scale=1.0
         output.mkdir(exist_ok=False)
         transform = output / 'transform.json'
         run(source, target, transform, source_frame='A', target_frame='B',
-            distance=distance, min_overlap=min_overlap, source_scale=source_scale)
+            distance=distance, min_overlap=min_overlap, source_scale=source_scale,
+            auto_scale=auto_scale, min_scale=min_scale, max_scale=max_scale)
         return merge(source, target, transform, output / 'merge', source_frame='A', target_frame='B',
                      distance=distance, min_overlap=min_overlap)
     # A user-supplied report carries the original frame identifiers.
@@ -44,7 +48,11 @@ def main(argv=None):
         combined.add_argument(name, type=Path)
     combined.add_argument('--distance', type=float, required=True)
     combined.add_argument('--min-overlap', type=float, required=True)
-    combined.add_argument('--source-scale', type=float, default=1.0)
+    scale_method = combined.add_mutually_exclusive_group()
+    scale_method.add_argument('--source-scale', type=float, default=1.0)
+    scale_method.add_argument('--auto-scale', action='store_true')
+    combined.add_argument('--min-scale', type=float, default=.01)
+    combined.add_argument('--max-scale', type=float, default=100.)
     method = combined.add_mutually_exclusive_group()
     method.add_argument('--transform', type=Path)
     method.add_argument('--control-pairs', help='JSON array of paired A/B XYZ rows')

@@ -82,7 +82,7 @@ class ResearchMixin:
         target = self.research_pick_ply('Опорное облако B (система координат результата)')
         if not target:
             return
-        auto = messagebox.askyesnocancel('Регистрация', 'Да: автоматическая регистрация (известный масштаб).\nНет: контрольные точки или готовый JSON A → B.', parent=self.root)
+        auto = messagebox.askyesnocancel('Регистрация', 'Да: автоматическая регистрация (известный или неизвестный масштаб).\nНет: контрольные точки или готовый JSON A → B.', parent=self.root)
         if auto is None:
             return
         distance = simpledialog.askfloat('Допуск', 'Расстояние для проверки перекрытия в единицах B (не обязательно метры).', parent=self.root, minvalue=1e-12)
@@ -92,10 +92,25 @@ class ResearchMixin:
         if fraction is None:
             return
         if auto:
-            scale = simpledialog.askfloat('Масштаб', 'Известный коэффициент масштаба A → B. 1 только при одинаковом масштабе.', initialvalue=1, minvalue=1e-12, parent=self.root)
-            if scale is None:
+            automatic_scale = messagebox.askyesnocancel('Относительный масштаб', 'Да: экспериментально оценить масштаб автоматически.\nНет: указать известный коэффициент.\nАвтоматическая оценка не определяет размеры в метрах.', parent=self.root)
+            if automatic_scale is None:
                 return
-            extra = ['--source-scale', scale]
+            if automatic_scale:
+                lower = simpledialog.askfloat('Диапазон масштаба', 'Минимальный допустимый коэффициент A → B.', initialvalue=.01, minvalue=1e-12, parent=self.root)
+                if lower is None:
+                    return
+                upper = simpledialog.askfloat('Диапазон масштаба', 'Максимальный допустимый коэффициент A → B (больше минимального).', initialvalue=max(100., lower*2), minvalue=lower, parent=self.root)
+                if upper is None:
+                    return
+                if upper <= lower:
+                    messagebox.showerror('Диапазон масштаба', 'Максимум должен быть больше минимума.', parent=self.root)
+                    return
+                extra = ['--auto-scale', '--min-scale', lower, '--max-scale', upper]
+            else:
+                scale = simpledialog.askfloat('Масштаб', 'Известный коэффициент масштаба A → B. 1 только при одинаковом масштабе.', initialvalue=1, minvalue=1e-12, parent=self.root)
+                if scale is None:
+                    return
+                extra = ['--source-scale', scale]
         else:
             manual = messagebox.askyesnocancel('Ручная регистрация', 'Да: ввести пары XYZ.\nНет: загрузить готовый JSON преобразования.', parent=self.root)
             if manual is None:
