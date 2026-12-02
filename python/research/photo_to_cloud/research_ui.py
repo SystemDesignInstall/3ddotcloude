@@ -22,7 +22,8 @@ def research_cloud(directory):
     if directory is None:
         return None
     for folder, name, status in ((directory/'merge', 'merged.ply', 'qc_passed_not_validated'),
-                                 (directory, 'cleaned.ply', 'processed_not_validated')):
+                                 (directory, 'cleaned.ply', 'processed_not_validated'),
+                                 (directory, 'merged.ply', 'qc_passed_not_validated')):
         try:
             report = json.loads((folder/'report.json').read_text(encoding='utf-8'))
             if report.get('status') == status and (folder/name).is_file():
@@ -133,6 +134,24 @@ class ResearchMixin:
         out = self.research_destination('merge')
         if out is not None:
             self.start_research('merge', out, [source, target, out, '--distance', distance, '--min-overlap', fraction, *extra])
+
+    def export_session_project(self):
+        if self.research_busy():
+            return
+        manifest = filedialog.askopenfilename(title='JSON проекта с готовыми связями между сканами', parent=self.root,
+                                              filetypes=[('JSON', '*.json')])
+        if not manifest:
+            return
+        distance = simpledialog.askfloat('Допуск', 'Расстояние проверки в единицах опорного скана.', parent=self.root, minvalue=1e-12)
+        if distance is None:
+            return
+        fraction = simpledialog.askfloat('Перекрытие', 'Минимальное перекрытие каждой связи в обе стороны (доля 0–1).',
+                                         initialvalue=.3, minvalue=.01, maxvalue=1, parent=self.root)
+        if fraction is None:
+            return
+        out = self.research_destination('sessions')
+        if out is not None:
+            self.start_research('sessions', out, [manifest, out, '--distance', distance, '--min-overlap', fraction])
 
     def cleanup_scan(self):
         if self.research_busy():

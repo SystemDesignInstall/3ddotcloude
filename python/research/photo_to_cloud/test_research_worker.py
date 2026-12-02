@@ -87,6 +87,18 @@ class ResearchWorkerTests(unittest.TestCase):
                     '--transform', out/'transform.json', expected=1)
         self.assertFalse((self.root/'invalid'/'merge').exists())
 
+    def test_session_project_export(self):
+        from test_session_export import fixture
+        manifest, sets = fixture(self.root)
+        out = self.root/'session result'
+        self.invoke('sessions', manifest, out, '--distance', '0.000001', '--min-overlap', '.24')
+        report = json.loads((out/'report.json').read_text())
+        self.assertEqual(report['merged_points'],1600)
+        self.assertEqual(report['output_sha256'],digest(out/'merged.ply'))
+        data,_,_=read_ply(out/'merged.ply',2000)
+        from merge_clouds import xyz
+        np.testing.assert_allclose(xyz(data),np.concatenate(list(sets.values())),atol=1e-12)
+
     def test_video(self):
         source = self.root/'clip.avi'
         writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*'MJPG'), 10, (160,120))

@@ -57,6 +57,11 @@ def main(argv=None):
     method.add_argument('--transform', type=Path)
     method.add_argument('--control-pairs', help='JSON array of paired A/B XYZ rows')
     combined.add_argument('--estimate-scale', action='store_true')
+    sessions = sub.add_parser('sessions')
+    sessions.add_argument('manifest', type=Path)
+    sessions.add_argument('output', type=Path)
+    sessions.add_argument('--distance', required=True, type=float)
+    sessions.add_argument('--min-overlap', required=True, type=float)
     cleanup = sub.add_parser('clean')
     cleanup.add_argument('source', type=Path)
     cleanup.add_argument('output', type=Path)
@@ -72,6 +77,9 @@ def main(argv=None):
             report = {k: v for k, v in report.items() if k != 'frames'}
         elif operation == 'merge':
             report = run_merge(**args)
+        elif operation == 'sessions':
+            from session_export import export_sessions
+            report = export_sessions(**args)
         else:
             from clean_cloud import clean
             report = clean(**args, deduplicate=True)
