@@ -1,0 +1,80 @@
+"""Exercise the research worker in source mode or through the frozen executable."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import cv2
+import numpy as np
+
+from merge_clouds import digest, read_ply
+
+
+def write_cloud(path, points):
+    header = (f'ply\nformat binary_little_endian 1.0\nelement vertex {len(points)}\n'
+              'property double x\nproperty double y\nproperty double z\nend_header\n')
+    path.write_bytes(header.encode() + points.astype('<f8').tobytes())
+
+
+class ResearchWorkerTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='spatial research ')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        executable = os.environ.get('SPATIAL_RESEARCH_EXE')
+        self.command = ([executable, '--research-worker'] if executable else
+                        [sys.executable, str(Path(__file__).with_name('research_worker.py'))])
+
+    def invoke(self, *args, expected=0):
+        result = subprocess.run(self.command + [str(a) for a in args], capture_output=True,
+                                text=True, encoding='utf-8', errors='replace', timeout=120)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result
+
+    def test_merge_and_clean(self):
+        a, b = self.root/'a.ply', self.root/'b.ply'
+        points = np.random.default_rng(42).uniform(-2, 2, (1000,3))
+        r = np.array([[0,-1,0],[1,0,0],[0,0,1]])
+        write_cloud(a, points[:800]); write_cloud(b, points[200:]@r.T+[4,-2,1])
+        before = [digest(a), digest(b)]
+        out = self.root/'merge result'
+        self.invoke('merge', a, b, out, '--distance', '.001', '--min-overlap', '.7')
+        report = json.loads((out/'merge'/'report.json').read_text())
+        self.assertEqual(report['merged_points'], 1600)
+        self.assertEqual(report['qc']['source_to_target']['overlap'], .75)
+        clean = self.root/'clean result'
+        self.invoke('clean', out/'merge'/'merged.ply', clean, '--voxel', '.0001')
+        self.assertEqual(len(read_ply(clean/'cleaned.ply', 2000)[0]), 1000)
+        self.assertEqual([digest(a), digest(b)], before)
+        self.invoke('clean', out/'merge'/'merged.ply', clean, expected=1)
+
+    def test_video(self):
+        source = self.root/'clip.avi'
+        writer = cv2.VideoWriter(str(source), cv2.VideoWriter_fourcc(*'MJPG'), 10, (160,120))
+        self.assertTrue(writer.isOpened())
+        rng = np.random.default_rng(42)
+        a = rng.integers(0,256,(120,160,3),dtype=np.uint8)
+        b = rng.integers(0,256,(120,160,3),dtype=np.uint8)
+        for frame in [a]*10+[b]*10+[np.zeros_like(a)]*10+[b]*10:
+            writer.write(frame)
+        writer.release()
+        before = digest(source)
+        out = self.root/'frames'
+        self.invoke('video', source, out)
+        manifest = json.loads((out/'manifest.json').read_text())
+        self.assertGreaterEqual(manifest['selected_frames'], 2)
+        self.assertEqual(digest(source), before)
+        for frame in manifest['frames']:
+            self.assertEqual(digest(out/frame['file']), frame['sha256'])
+
+    def test_invalid_input(self):
+        out = self.root/'missing result'
+        self.invoke('video', self.root/'missing.avi', out, expected=1)
+        self.assertFalse(out.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
