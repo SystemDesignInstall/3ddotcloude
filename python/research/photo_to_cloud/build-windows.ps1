@@ -58,6 +58,7 @@ $pyinstallerArgs = @(
     "--collect-all", "pyopencl",
     "--collect-all", "numpy",
     "--collect-all", "rawpy",
+    "--collect-all", "cv2",
     "--paths", $ProjectRoot,
     "app.py"
 )
@@ -76,6 +77,9 @@ if (-not $SkipTests) {
     Invoke-Checked $executable @("--viewer-self-test")
     Invoke-Checked $executable @("--ui-smoke-test")
     Invoke-Checked $executable @("--hardware-opencl-probe", "--inventory-only")
+    $env:SPATIAL_RESEARCH_EXE = $executable
+    try { Invoke-Checked $python @("-m", "unittest", "-v", "test_research_worker") }
+    finally { Remove-Item Env:SPATIAL_RESEARCH_EXE -ErrorAction SilentlyContinue }
 }
 
 Copy-Item "WINDOWS-TEST.txt" (Join-Path $dist "SpatialPhotoCloud\README.txt") -Force
