@@ -1,0 +1,9 @@
+# Automatic session discovery preview
+
+GUI: **Проект из PLY…** → Yes for automatic discovery, or No for existing manifest. Select 2–8 binary PLY files with matching schemas and the same relative scale, choose the anchor, overlap and closure tolerances. The program attempts every unordered pair (maximum 28), uses existing rigid registration and ICP, and records proposed or rejected pair results. A contradictory accepted cycle or disconnected graph fails rather than silently deleting constraints. By default bridge edges are refused; explicitly allow them for chains only after acknowledging missing redundancy. A two-scan project always has a bridge. Successful export rechecks overlap in the common frame. No FPFH, GTSAM or global optimization. Similar sampling and sufficient overlap are required; false matches on repetitive structures remain possible. No independent metrology or absolute scale determination.
+
+CLI example (illustrative tolerances, in common cloud units):
+```powershell
+python research_worker.py auto-sessions result a.ply b.ply c.ply --distance 0.02 --min-overlap 0.3 --translation-limit 0.02 --rotation-limit-deg 0.5
+```
+First input is the anchor; add --allow-bridges only if needed. Output attempts.json, pair transforms, sessions.json, proposed_graph.json, graph_risk.json, and merge/merged.ply plus merge/report.json on success. A rejected project can leave diagnostics in the new output directory; no completed merge report means no valid result. Sources remain unchanged. Default 5 million points per scan, 20 million total; not a memory guarantee. Automatic mode is SE3 only; for differing scales use individual Sim3 registration reports and the prepared manifest route. Tests added for redundant triangle, bridge guard and opt-in, invalid inputs, bridge detection, and the packaged worker. CI results must be verified before distribution.

@@ -15,6 +15,7 @@ import uuid
 
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, scrolledtext, ttk
+from research_ui import ResearchMixin, research_cloud
 
 
 MODES = {
@@ -66,11 +67,11 @@ def texture_worker_command(mesh_path: Path, workspace: Path, openmvs_dir: Path,
                       "--threads", str(threads), "--cancel-file", str(cancel_file)]
 
 
-class App:
+class App(ResearchMixin):
     def __init__(self, root: tk.Tk, auto_configure_on_start: bool = True) -> None:
         self.root = root
         root.title("Spatial Photo Cloud — эксперимент")
-        root.geometry("820x840")
+        root.geometry("860x890")
         root.minsize(700, 680)
         self.events: queue.Queue = queue.Queue()
         self.process: subprocess.Popen | None = None
@@ -167,6 +168,12 @@ class App:
         self.texture_button = ttk.Button(texture_actions, text="Экспортировать текстурированную модель GLB…",
                                          command=self.texture_mesh)
         self.texture_button.pack(side="left")
+        research_actions = ttk.Frame(frame)
+        research_actions.pack(fill="x", pady=(0, 8))
+        ttk.Button(research_actions, text="Импорт видео…", command=self.import_video).pack(side="left")
+        ttk.Button(research_actions, text="Объединить PLY…", command=self.merge_scans).pack(side="left", padx=8)
+        ttk.Button(research_actions, text="Очистить PLY…", command=self.cleanup_scan).pack(side="left")
+        ttk.Button(research_actions, text="Проект из PLY…", command=self.export_session_project).pack(side="left", padx=8)
         ttk.Label(frame, textvariable=self.status).pack(anchor="w", pady=(0, 4))
         self.progress = ttk.Progressbar(frame, mode="indeterminate")
         self.progress.pack(fill="x", pady=(0, 8))
@@ -638,6 +645,8 @@ class App:
                         else:
                             self.status.set("GLB не создан — смотрите журнал")
                             messagebox.showerror("Не удалось создать GLB", "Подробности находятся в журнале окна.")
+                    elif task and task.startswith("research-"):
+                        self.finish_research(task, value)
                     elif value == 0:
                         self.status.set("Готово")
                         messagebox.showinfo("Готово", f"Результат сохранён в:\n{self.result_dir}")
@@ -685,6 +694,9 @@ class App:
     def result_cloud(self) -> Path | None:
         if self.result_dir is None:
             return None
+        candidate = research_cloud(self.result_dir)
+        if candidate is not None:
+            return candidate
         for name in ("dense.ply", "sparse.ply"):
             path = self.result_dir / name
             if path.is_file():
@@ -719,7 +731,10 @@ class App:
         if self.process and self.cancel_file is not None:
             try:
                 self.cancel_requested = True
-                if self.current_task == "mesh":
+                if self.current_task and self.current_task.startswith("research-"):
+                    # Research workers write only to new output directories.
+                    self.process.terminate()
+                elif self.current_task == "mesh":
                     # PyCOLMAP's Poisson routine has no cancellation token. It
                     # runs in a child process and writes to a temporary path,
                     # so termination cannot replace the input or final output.
@@ -747,6 +762,12 @@ class App:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--research-worker"]:
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None and hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        from research_worker import main as research_main
+        return research_main(sys.argv[2:])
     if sys.argv[1:2] == ["--hardware-opencl-probe"]:
         from hardware_profile import hardware_opencl_probe_main
         return hardware_opencl_probe_main(verify="--inventory-only" not in sys.argv[2:])
@@ -791,6 +812,12 @@ def main() -> int:
         import mesh_worker
         import texture_worker
         import viewer_host
+        import cv2
+        import scipy
+        import research_worker
+        import auto_registration
+        import clean_cloud
+        import video_keyframes
         if not callable(getattr(pycolmap, "poisson_meshing", None)) or not hasattr(pycolmap, "PoissonMeshingOptions"):
             raise RuntimeError("В комплекте PyCOLMAP нет Poisson meshing, необходимого для построения 3D-сетки.")
         print(f"Spatial Photo Cloud: pycolmap {pycolmap.__version__}; Pillow {PIL.__version__}")
