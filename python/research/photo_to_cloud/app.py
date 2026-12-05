@@ -111,6 +111,7 @@ class App(ResearchMixin):
         self.colmap = tk.StringVar()
         self.mode = tk.StringVar(value=next(iter(MODES)))
         self.model_quality = tk.StringVar(value=next(iter(MODEL_QUALITY)))
+        self.reuse_features = tk.BooleanVar(value=False)
         from reconstruct import MAX_THREADS, recommended_threads
         self.threads = tk.StringVar(value=str(recommended_threads()))
         self.status = tk.StringVar(value="Выберите фотографии и папку результата")
@@ -169,6 +170,8 @@ class App(ResearchMixin):
         self.mode_combo.pack(fill="x")
         self.cloud_start_button = job_button(photo, "Построить только облако", self.start)
         self.cloud_start_button.pack(anchor="w", pady=(8, 2))
+        ttk.Checkbutton(photo, text="Сохранять и повторно использовать признаки SIFT (локальный кэш)",
+                        variable=self.reuse_features).pack(anchor="w", pady=(4, 0))
         ttk.Label(photo, text="Масштаб результата по одним фотографиям неизвестен.",
                   wraplength=660).pack(anchor="w", pady=(6, 0))
 
@@ -485,6 +488,8 @@ class App(ResearchMixin):
         environment["PYTHONUTF8"] = "1"
         environment["PYTHONUNBUFFERED"] = "1"
         environment.pop(PAIRING_ENV, None)
+        if self.reuse_features.get():
+            command.append("--reuse-features")
         if self.node_code:
             environment[PAIRING_ENV] = self.node_code
         try:

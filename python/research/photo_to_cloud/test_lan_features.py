@@ -44,7 +44,8 @@ def run_project(command: list[str], images: Path, root: Path, label: str) -> tup
     return collect_project(start_project(command, images, root, label), root, label)
 
 
-def start_project(command: list[str], images: Path, root: Path, label: str, code: str = "") -> subprocess.Popen:
+def start_project(command: list[str], images: Path, root: Path, label: str, code: str = "", *,
+                  reuse_features: bool = False) -> subprocess.Popen:
     environment = os.environ.copy()
     environment["PYTHONUTF8"] = "1"
     environment.pop(PAIRING_ENV, None)
@@ -52,7 +53,8 @@ def start_project(command: list[str], images: Path, root: Path, label: str, code
         environment[PAIRING_ENV] = code
     with (root / f"{label}.log").open("wb") as log:
         return subprocess.Popen(
-            command + ["--worker", "--images", str(images), "--output", str(root / label), "--threads", "2"],
+            command + ["--worker", "--images", str(images), "--output", str(root / label), "--threads", "2"]
+            + (["--reuse-features"] if reuse_features else []),
             env=environment, stdout=log, stderr=subprocess.STDOUT,
         )
 
@@ -148,6 +150,16 @@ def verify_lan_reconstruction(command: list[str], images: Path, root: Path) -> N
         assert report["verified_matches"]["verified_image_pairs"] == baseline["verified_matches"]["verified_image_pairs"]
         assert report["point_count"] > 0 and (database.parent / "sparse.ply").is_file(), report
         print(f"LAN {scenario}: {stats}, {report['registered_images']} cameras, {report['point_count']} points")
+
+
+    # Run in source mode and in the frozen package.
+    first, first_db = collect_project(start_project(command, images, root, "cache-first", reuse_features=True), root, "cache-first")
+    second, second_db = collect_project(start_project(command, images, root, "cache-second", reuse_features=True), root, "cache-second")
+    assert first["feature_cache"]["status"] == "miss" and first["feature_cache"]["published"], first
+    assert second["feature_cache"]["status"] == "hit", second
+    assert feature_rows(first_db) == feature_rows(second_db) == expected_rows
+    assert second["registered_images"] == first["registered_images"] == baseline["registered_images"]
+    assert second["verified_matches"] == first["verified_matches"]
 
 
 class LanFeaturesTests(unittest.TestCase):

@@ -33,6 +33,7 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 PYCOLMAP_VERSION = "4.2.1"
 PAIRING_ENV = "SPATIAL_PHOTO_NODE"
 PORT = 8462
+FEATURE_MAX_IMAGE_SIZE = 2000
 BATCH_SIZE = 16
 REMOTE_BATCH_TARGET_SECONDS = 20.0
 MAX_UPLOAD_BYTES = 1024 ** 3
@@ -88,7 +89,7 @@ def load_pycolmap():
 
 def extract(pycolmap, database: Path, images: Path, names: list[str], threads: int, token) -> None:
     options = pycolmap.FeatureExtractionOptions(
-        num_threads=threads, max_image_size=2000, use_gpu=False,
+        num_threads=threads, max_image_size=FEATURE_MAX_IMAGE_SIZE, use_gpu=False,
     )
     pycolmap.extract_features(database, images, image_names=names, extraction_options=options,
                              device=pycolmap.Device.cpu, cancellation_token=token)
