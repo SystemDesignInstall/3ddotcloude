@@ -665,7 +665,11 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
             pycolmap.match_exhaustive(db, matching_options=matching, device=pycolmap.Device.cpu,
                                       cancellation_token=watch.token)
 
+        matching_started = time.monotonic()
+        report["matching_cache"] = {"status": "disabled", "published": False}
         if mode == "dense-opencl":
+            if reuse_features:
+                report["matching_cache"]["status"] = "unsupported_backend"
             print("2/4. Сопоставление фотографий на AMD OpenCL (эксперимент; при сбое — CPU)...", flush=True)
             opencl_command = [str(colmap), "exhaustive_matcher", "--database_path", str(db),
                               "--SiftMatching.use_gpu", "1", "--SiftMatching.num_threads", str(threads),
@@ -686,9 +690,43 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 report["opencl_stages"]["sift_matching"]["fallback_reason"] = match_result["fallback_reason"]
         else:
             print("2/4. Сопоставление фотографий (CPU)...", flush=True)
-            match_on_cpu()
+            from matching_cache import feature_identity, matching_key, publish_matches, restore_matches
+            matching_cache = report["matching_cache"]
+            match_root = output.parent / ".spatial-match-cache"
+            match_key = identity = None
+            match_hit = False
+            if reuse_features:
+                matching_cache["status"] = "miss"
+                lookup_started = time.monotonic()
+                try:
+                    identity = feature_identity(db, check)
+                    match_key = matching_key(identity, pycolmap.__version__, threads)
+                    matching_cache["key"] = match_key
+                    match_hit = restore_matches(match_root, match_key, db, image_names, identity, check)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    matching_cache.update(status="unavailable", reason=str(exc))
+                    print(f"Кэш сопоставления недоступен: {exc}; обычный расчёт.", flush=True)
+                matching_cache["lookup_seconds"] = round(time.monotonic() - lookup_started, 3)
+            if match_hit:
+                matching_cache["status"] = "hit"
+                report["compute_backends"]["feature_matching"] = "cached CPU exhaustive"
+                print("Соответствия CPU восстановлены из локального кэша.", flush=True)
+            else:
+                compute_started = time.monotonic()
+                match_on_cpu()
+                matching_cache["compute_seconds"] = round(time.monotonic() - compute_started, 3)
+            check()
             match_stats = verified_match_statistics(db)
+            if match_key is not None and not match_hit and match_stats["verified_image_pairs"] > 0:
+                publish_started = time.monotonic()
+                try:
+                    matching_cache["published"] = publish_matches(match_root, match_key, db, image_names, identity, check)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    matching_cache["publish_error"] = str(exc)
+                    print(f"Кэш сопоставления не сохранён: {exc}", flush=True)
+                matching_cache["publish_seconds"] = round(time.monotonic() - publish_started, 3)
         check_cancel(cancel_file)
+        report["feature_matching_seconds"] = round(time.monotonic() - matching_started, 3)
         report["verified_matches"] = match_stats
         print(f"Геометрически подтверждённые пересечения: {match_stats['verified_image_pairs']} пар, "
               f"{match_stats['verified_inlier_matches']} соответствий.", flush=True)

@@ -170,7 +170,7 @@ class App(ResearchMixin):
         self.mode_combo.pack(fill="x")
         self.cloud_start_button = job_button(photo, "Построить только облако", self.start)
         self.cloud_start_button.pack(anchor="w", pady=(8, 2))
-        ttk.Checkbutton(photo, text="Сохранять и повторно использовать признаки SIFT (локальный кэш)",
+        ttk.Checkbutton(photo, text="Повторно использовать SIFT и сопоставления CPU (локальный кэш)",
                         variable=self.reuse_features).pack(anchor="w", pady=(4, 0))
         ttk.Label(photo, text="Масштаб результата по одним фотографиям неизвестен.",
                   wraplength=660).pack(anchor="w", pady=(6, 0))

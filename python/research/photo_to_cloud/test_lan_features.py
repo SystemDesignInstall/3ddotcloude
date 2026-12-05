@@ -157,6 +157,8 @@ def verify_lan_reconstruction(command: list[str], images: Path, root: Path) -> N
     second, second_db = collect_project(start_project(command, images, root, "cache-second", reuse_features=True), root, "cache-second")
     assert first["feature_cache"]["status"] == "miss" and first["feature_cache"]["published"], first
     assert second["feature_cache"]["status"] == "hit", second
+    assert first["matching_cache"]["status"] == "miss" and first["matching_cache"]["published"], first
+    assert second["matching_cache"]["status"] == "hit", second
     assert feature_rows(first_db) == feature_rows(second_db) == expected_rows
     assert second["registered_images"] == first["registered_images"] == baseline["registered_images"]
     assert second["verified_matches"] == first["verified_matches"]
