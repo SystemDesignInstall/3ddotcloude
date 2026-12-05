@@ -15,7 +15,7 @@ import uuid
 
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, scrolledtext, simpledialog, ttk
-from research_ui import ResearchMixin, research_cloud
+from research_ui import ResearchMixin, android_cloud, research_cloud
 
 from lan_features import PAIRING_ENV, NodeError, Pairing
 
@@ -205,6 +205,10 @@ class App(ResearchMixin):
         self.a2_report_button = ttk.Button(capture_actions, text="Отчёт съёмки A2", command=self.open_a2_report)
         self.a2_report_button.pack(side="left", padx=8)
         ttk.Button(capture_actions, text="Открыть съёмку…", command=self.choose_capture).pack(side="left")
+        android_actions = ttk.Frame(frame)
+        android_actions.pack(fill="x", pady=(0, 8))
+        ttk.Button(android_actions, text="Импорт Android ZIP…", command=self.import_android_scan).pack(side="left")
+        ttk.Label(android_actions, text="Spatial Capture: облако, кадры, траектория").pack(side="left", padx=8)
         research_actions = ttk.Frame(frame)
         research_actions.pack(fill="x", pady=(0, 8))
         ttk.Button(research_actions, text="Импорт видео…", command=self.import_video).pack(side="left")
@@ -855,7 +859,8 @@ class App(ResearchMixin):
             pass
 
     def open_preview(self) -> None:
-        if self.result_dir and (self.result_dir / "capture/manifest.json").is_file():
+        if (self.result_dir and not (self.result_dir / "import_report.json").is_file()
+                and (self.result_dir / "capture/manifest.json").is_file()):
             self.open_capture(self.result_dir)
             return
         cloud = self.result_cloud()
@@ -867,6 +872,8 @@ class App(ResearchMixin):
     def result_cloud(self) -> Path | None:
         if self.result_dir is None:
             return None
+        if (self.result_dir / "import_report.json").is_file():
+            return android_cloud(self.result_dir)
         candidate = research_cloud(self.result_dir)
         if candidate is not None:
             return candidate

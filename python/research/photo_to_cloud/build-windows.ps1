@@ -62,6 +62,7 @@ $pyinstallerArgs = @(
     "--collect-all", "laspy",
     "--collect-all", "cv2",
     "--paths", $ProjectRoot,
+    "--paths", (Join-Path $ProjectRoot "../../../mobile/android/desktop"),
     "app.py"
 )
 Invoke-Checked $python $pyinstallerArgs

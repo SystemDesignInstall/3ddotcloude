@@ -18,6 +18,31 @@ def research_command(operation, args):
     return prefix + [operation, *map(str, args)]
 
 
+def android_report(directory):
+    if directory is None:
+        return None
+    try:
+        report = json.loads((directory/'import_report.json').read_text(encoding='utf-8'))
+        if (report.get('format') != 'spatial-capture-import-report'
+                or report.get('core_imported') is not False
+                or type(report.get('frames')) is not int or report['frames'] < 0
+                or type(report.get('points')) is not int or report['points'] < 0
+                or not (directory/'trajectory.json').is_file()
+                or not (directory/'images').is_dir()
+                or not (directory/'cloud.ply').is_file()):
+            return None
+        return report
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def android_cloud(directory):
+    report = android_report(directory)
+    if report is not None and report['points'] > 0:
+        return directory/'cloud.ply'
+    return None
+
+
 def research_cloud(directory):
     if directory is None:
         return None
@@ -62,6 +87,17 @@ class ResearchMixin:
 
     def research_pick_ply(self, title):
         return filedialog.askopenfilename(title=title, filetypes=[('Binary PLY', '*.ply')], parent=self.root)
+
+    def import_android_scan(self):
+        if self.research_busy():
+            return
+        source = filedialog.askopenfilename(title='Съёмка Spatial Capture (Android)',
+                    parent=self.root, filetypes=[('Spatial Capture ZIP', '*.zip')])
+        if not source:
+            return
+        out = self.research_destination('android-capture')
+        if out is not None:
+            self.start_research('android', out, [source, out])
 
     def import_video(self):
         if self.research_busy():
@@ -253,6 +289,17 @@ class ResearchMixin:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')
             return
+        if code == 0 and task == 'research-android':
+            report = android_report(self.result_dir)
+            if report is not None and (report['frames'] or report['points']):
+                if report['frames']:
+                    self.images.set(str(self.result_dir/'images'))
+                    if not self.destination.get().strip():
+                        self.destination.set(str(self.result_dir.parent))
+                self.preview_button.configure(state='normal' if report['points'] else 'disabled')
+                self.status.set(f"Android: {report['frames']} кадров, {report['points']} точек. "
+                                'Масштаб оценочный; точность не подтверждена.')
+                return
         if code == 0 and task == 'research-video':
             try:
                 manifest = json.loads((self.result_dir/'manifest.json').read_text(encoding='utf-8'))
@@ -260,6 +307,8 @@ class ResearchMixin:
                 if count < 1 or not (self.result_dir/'images').is_dir():
                     raise ValueError('missing frames')
                 self.images.set(str(self.result_dir/'images'))
+                if not self.destination.get().strip():
+                    self.destination.set(str(self.result_dir.parent))
                 self.status.set(f'Извлечено кадров: {count}. Проверьте набор и запустите реконструкцию.')
                 return
             except (OSError, ValueError, KeyError):

@@ -131,6 +131,43 @@ class ResearchWorkerTests(unittest.TestCase):
         for frame in manifest['frames']:
             self.assertEqual(digest(out/frame['file']), frame['sha256'])
 
+    def test_android_capture_import(self):
+        import gzip, hashlib, struct, zipfile
+        archive = self.root/'android scan.zip'
+        session = dict(format='spatial-capture', format_version=1, pose_direction='world_from_camera_cv',
+                       matrix_layout='column-major', distance_unit='meter', world_frame_id='test/world',
+                       camera_frame_id='test/camera', time_domain='ARCore device monotonic', metric_basis='estimated')
+        payload = {'depth.u16le':struct.pack('<HHHH',1000,1000,0,1000), 'confidence.u8':bytes([255,255,255,0]),
+                   'color.nv21.gz':gzip.compress(bytes([235]*4+[128]*2)), 'color.jpg':b'jpeg-fixture'}
+        frame = dict(index=0, tracking_state='TRACKING', camera_timestamp_ns='1000000001', depth_timestamp_ns='1000000001',
+                     depth_width=2, depth_height=2, color_width=2, color_height=2,
+                     depth_intrinsics_fx_fy_cx_cy=[2,2,0,0], image_intrinsics_fx_fy_cx_cy=[2,2,0,0],
+                     world_from_camera_cv=[1,0,0,0,0,-1,0,0,0,0,-1,0,10,2,3,1],
+                     texture_to_image_corners=[0,0,2,0,0,2,2,2], sha256={k:hashlib.sha256(v).hexdigest() for k,v in payload.items()})
+        def write_archive(path, corrupt=False):
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('session.json', json.dumps(session))
+                z.writestr('frames/000000/frame.json', json.dumps(frame))
+                for name, data in payload.items():
+                    z.writestr('frames/000000/'+name, data+b'x' if corrupt and name=='depth.u16le' else data)
+        write_archive(archive)
+        before = digest(archive)
+        out = self.root/'android result'
+        self.invoke('android', archive, out)
+        report = json.loads((out/'import_report.json').read_text(encoding='utf-8'))
+        self.assertEqual((report['frames'], report['points'], report['recovered']), (1,2,True))
+        self.assertFalse(report['core_imported'])
+        self.assertEqual(digest(archive), before)
+        self.assertTrue((out/'images/000000.jpg').is_file())
+        cloud = (out/'cloud.ply').read_bytes().split(b'end_header\n')[1]
+        self.assertEqual(struct.unpack('<fffBBBB', cloud[:16]), (10,2,2,255,255,255,255))
+        self.invoke('android', archive, out, expected=1)
+        corrupt = self.root/'corrupt.zip'
+        write_archive(corrupt, True)
+        rejected = self.root/'rejected'
+        self.invoke('android', corrupt, rejected, expected=1)
+        self.assertFalse(rejected.exists())
+
     def test_invalid_input(self):
         out = self.root/'missing result'
         self.invoke('video', self.root/'missing.avi', out, expected=1)

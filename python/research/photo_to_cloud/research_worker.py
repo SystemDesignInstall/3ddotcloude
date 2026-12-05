@@ -2,6 +2,17 @@
 import argparse
 import json
 from pathlib import Path
+import sys
+
+
+def import_android(archive, output):
+    # Reuse the Android client's validator, not a second copy of its schema.
+    # PyInstaller includes the same module through the desktop --paths entry.
+    if not getattr(sys, 'frozen', False):
+        desktop = Path(__file__).resolve().parents[3]/'mobile'/'android'/'desktop'
+        sys.path.insert(0, str(desktop))
+    from import_scan import import_scan
+    return import_scan(archive, output)
 
 
 def run_merge(source, target, output, *, distance, min_overlap, source_scale=1.0, transform=None,
@@ -40,6 +51,9 @@ def run_merge(source, target, output, *, distance, min_overlap, source_scale=1.0
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='operation', required=True)
+    android = sub.add_parser('android')
+    android.add_argument('archive', type=Path)
+    android.add_argument('output', type=Path)
     video = sub.add_parser('video')
     video.add_argument('source', type=Path)
     video.add_argument('output', type=Path)
@@ -79,7 +93,9 @@ def main(argv=None):
     args = vars(p.parse_args(argv))
     operation = args.pop('operation')
     try:
-        if operation == 'video':
+        if operation == 'android':
+            report = import_android(**args)
+        elif operation == 'video':
             from video_keyframes import select_video
             report = select_video(**args)
             report = {k: v for k, v in report.items() if k != 'frames'}
