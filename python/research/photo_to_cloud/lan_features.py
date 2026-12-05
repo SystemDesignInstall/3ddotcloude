@@ -34,6 +34,7 @@ PYCOLMAP_VERSION = "4.2.1"
 PAIRING_ENV = "SPATIAL_PHOTO_NODE"
 PORT = 8462
 BATCH_SIZE = 16
+REMOTE_BATCH_TARGET_SECONDS = 20.0
 MAX_UPLOAD_BYTES = 1024 ** 3
 MAX_FEATURES = 16384
 KEYPOINT_COLS, DESCRIPTOR_COLS = 6, 128
@@ -244,11 +245,40 @@ class NodeClient:
                     self.connection_socket = None
 
 
+def initial_batch_sizes(image_count: int, local_threads: int, remote_threads: int) -> tuple[int, int]:
+    """Reserve work for each PC; use thread ratio only as an initial estimate."""
+    if image_count < 2 or min(local_threads, remote_threads) < 1:
+        raise ValueError('Distributed extraction needs two images and positive thread counts.')
+    local = min(BATCH_SIZE, max(1, image_count // 2))
+    remote = min(BATCH_SIZE, image_count - 1, max(1, round(local * remote_threads / local_threads)))
+    # Small projects should still leave one local packet. Subsequent requests
+    # can adapt to observed throughput, not the advertised thread count.
+    return min(local, image_count - remote), remote
+
+
+def next_remote_batch_size(previous: int, seconds: float) -> int:
+    """Target short remote requests; bound changes and keep wire limits intact."""
+    if not 1 <= previous <= BATCH_SIZE or not seconds > 0:
+        return max(1, min(BATCH_SIZE, previous))
+    estimate = round(previous * REMOTE_BATCH_TARGET_SECONDS / seconds)
+    return max(1, min(BATCH_SIZE, previous * 2, max((previous + 1) // 2, estimate)))
+
+
 def extract_distributed(pycolmap, database: Path, images: Path, names: list[str], threads: int,
                         token, pairing: Pairing, check_cancel, log) -> dict:
     started = time.monotonic()
     stats = {"status": "local_fallback", "local_images": len(names), "remote_images": 0,
-             "remote_batches": 0, "fallback_batches": 0}
+             "remote_batches": 0, "fallback_batches": 0,
+             "local_threads": threads, "remote_threads": None,
+             "initial_local_batch_size": None, "initial_remote_batch_size": None,
+             "local_extract_seconds": 0.0, "remote_exchange_seconds": 0.0,
+             "remote_prepare_seconds": 0.0, "remote_import_seconds": 0.0,
+             "remote_tail_wait_seconds": 0.0, "remote_upload_bytes": 0,
+             "remote_result_bytes": 0, "remote_batch_sizes": []}
+    if len(names) < 2:
+        extract(pycolmap, database, images, names, threads, token)
+        stats["seconds"] = stats["local_extract_seconds"] = round(time.monotonic() - started, 3)
+        return stats
     client = NodeClient(pairing)
     try:
         health = io.BytesIO()
@@ -259,7 +289,9 @@ def extract_distributed(pycolmap, database: Path, images: Path, names: list[str]
     except (OSError, HTTPException, ValueError, NodeError) as exc:
         check_cancel()
         log(f"Второй ПК недоступен ({exc}). Все признаки считаются на основном ПК.")
+        local_started = time.monotonic()
         extract(pycolmap, database, images, names, threads, token)
+        stats["local_extract_seconds"] = round(time.monotonic() - local_started, 3)
         stats["seconds"] = round(time.monotonic() - started, 3)
         return stats
 
@@ -269,18 +301,27 @@ def extract_distributed(pycolmap, database: Path, images: Path, names: list[str]
         pass
     pycolmap.import_images(database, images, image_names=names)
     check_cancel()
-    batch_size = min(BATCH_SIZE, len(names) // 2)
-    batches = deque((index, names[offset:offset + batch_size])
-                    for index, offset in enumerate(range(0, len(names), batch_size)))
-    remote_batch = batches.popleft()
-    local_batch = batches.popleft()
+    local_size, remote_size = initial_batch_sizes(len(names), threads, remote_threads)
+    stats.update(remote_threads=remote_threads, initial_local_batch_size=local_size,
+                 initial_remote_batch_size=remote_size)
+    pending = deque(names)
     lock = Lock()
     completed = SimpleQueue()
     stats["local_images"] = 0
+    batch_index = 0
 
-    def take_batch():
+    def take_batch(size):
+        nonlocal batch_index
         with lock:
-            return batches.popleft() if batches else None
+            if not pending:
+                return None
+            batch = [pending.popleft() for _ in range(min(size, len(pending)))]
+            index = batch_index
+            batch_index += 1
+            return index, batch
+
+    remote_batch = take_batch(remote_size)
+    local_batch = take_batch(local_size)
 
     with TemporaryDirectory(prefix="lan-features-", dir=database.parent) as folder:
         root = Path(folder)
@@ -290,37 +331,54 @@ def extract_distributed(pycolmap, database: Path, images: Path, names: list[str]
             while batch is not None:
                 index, batch_names = batch
                 result = root / f"{index}.sift"
+                prepare_started = time.monotonic()
                 try:
                     with TemporaryDirectory(dir=root) as upload_dir:
                         upload = Path(upload_dir) / "images.zip"
                         make_upload(upload, images, batch_names, client.check)
+                        upload_bytes = upload.stat().st_size
+                        exchange_started = time.monotonic()
                         with result.open("xb") as stream:
                             client.request(FEATURE_PATH, upload, stream)
+                        finished = time.monotonic()
+                    metrics = (exchange_started - prepare_started, finished - exchange_started,
+                               upload_bytes, result.stat().st_size)
                 except Exception as exc:
-                    completed.put((batch_names, None, str(exc)))
+                    completed.put((batch_names, None, str(exc), None))
                     return
-                completed.put((batch_names, result, None))
-                batch = take_batch()
+                completed.put((batch_names, result, None, metrics))
+                batch = take_batch(next_remote_batch_size(len(batch_names), finished - prepare_started))
 
         def run_local(batch_names: list[str]) -> None:
             check_cancel()
+            local_started = time.monotonic()
             extract(pycolmap, database, images, batch_names, threads, token)
             check_cancel()
+            stats["local_extract_seconds"] += time.monotonic() - local_started
             stats["local_images"] += len(batch_names)
 
         def accept_remote() -> None:
             while True:
                 try:
-                    batch_names, result, error = completed.get_nowait()
+                    batch_names, result, error, metrics = completed.get_nowait()
                 except Empty:
                     return
                 check_cancel()
+                if metrics is not None:
+                    prepare, exchange, upload_bytes, result_bytes = metrics
+                    stats["remote_prepare_seconds"] += prepare
+                    stats["remote_exchange_seconds"] += exchange
+                    stats["remote_upload_bytes"] += upload_bytes
+                    stats["remote_result_bytes"] += result_bytes
+                    stats["remote_batch_sizes"].append(len(batch_names))
                 if result is not None:
+                    import_started = time.monotonic()
                     try:
                         import_features(database, batch_names, result, check_cancel)
                     except (NodeError, sqlite3.Error) as exc:
                         error = str(exc)
                     finally:
+                        stats["remote_import_seconds"] += time.monotonic() - import_started
                         result.unlink(missing_ok=True)
                 if error is None:
                     stats["remote_images"] += len(batch_names)
@@ -338,11 +396,13 @@ def extract_distributed(pycolmap, database: Path, images: Path, names: list[str]
             while batch is not None:
                 run_local(batch[1])
                 accept_remote()
-                batch = take_batch()
+                batch = take_batch(local_size)
             while remote.is_alive():
                 check_cancel()
                 accept_remote()
+                idle_started = time.monotonic()
                 remote.join(timeout=0.1)
+                stats["remote_tail_wait_seconds"] += time.monotonic() - idle_started
             accept_remote()
         finally:
             client.stop()
@@ -359,6 +419,9 @@ def extract_distributed(pycolmap, database: Path, images: Path, names: list[str]
     if stats["remote_images"]:
         stats["status"] = "distributed_with_fallback" if stats["fallback_batches"] else "distributed"
     stats["seconds"] = round(time.monotonic() - started, 3)
+    for key in ("local_extract_seconds", "remote_exchange_seconds", "remote_prepare_seconds",
+                "remote_import_seconds", "remote_tail_wait_seconds"):
+        stats[key] = round(stats[key], 3)
     return stats
 
 

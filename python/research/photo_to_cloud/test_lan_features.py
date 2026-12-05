@@ -16,7 +16,8 @@ from threading import Thread
 import time
 import unittest
 
-from lan_features import PAIRING_ENV, NodeError, import_features
+from lan_features import (PAIRING_ENV, BATCH_SIZE, NodeError, import_features,
+                          initial_batch_sizes, next_remote_batch_size)
 
 
 def wait_for_node_line(lines: Queue, match):
@@ -131,6 +132,11 @@ def verify_lan_reconstruction(command: list[str], images: Path, root: Path) -> N
         report, database = run_with_node(command, images, root, scenario, scenario)
         stats = report["lan_feature_extraction"]
         if scenario == "distributed":
+            assert stats["remote_upload_bytes"] > 0 and stats["remote_result_bytes"] > 0, stats
+            assert sum(stats["remote_batch_sizes"]) == stats["remote_images"], stats
+            assert stats["remote_threads"] == 2 and stats["local_threads"] == 2, stats
+            assert all(1 <= size <= BATCH_SIZE for size in stats["remote_batch_sizes"]), stats
+            assert stats["local_extract_seconds"] >= 0 and stats["remote_tail_wait_seconds"] >= 0, stats
             assert stats["status"] == "distributed" and stats["remote_images"] > 0 and stats["local_images"] > 0, stats
         elif scenario == "disconnect":
             assert stats["fallback_batches"] == 1 and stats["local_images"] == 7 and stats["remote_images"] == 0, stats
@@ -145,6 +151,23 @@ def verify_lan_reconstruction(command: list[str], images: Path, root: Path) -> N
 
 
 class LanFeaturesTests(unittest.TestCase):
+    def test_batch_planning_reserves_both_pcs(self):
+        self.assertEqual(initial_batch_sizes(7, 2, 2), (3, 3))
+        self.assertEqual(initial_batch_sizes(100, 16, 4), (16, 4))
+        self.assertEqual(initial_batch_sizes(100, 4, 16), (16, 16))
+        for count in (2, 3, 7, 16, 32, 100):
+            for local_threads, remote_threads in ((1, 64), (64, 1), (16, 16)):
+                local, remote = initial_batch_sizes(count, local_threads, remote_threads)
+                self.assertTrue(1 <= local <= BATCH_SIZE and 1 <= remote <= BATCH_SIZE)
+                self.assertLessEqual(local + remote, count)
+
+    def test_remote_batch_adapts_within_protocol_limits(self):
+        self.assertEqual(next_remote_batch_size(4, 2.0), 8)
+        self.assertEqual(next_remote_batch_size(8, 80.0), 4)
+        self.assertEqual(next_remote_batch_size(16, 0.1), 16)
+        self.assertEqual(next_remote_batch_size(1, 100.0), 1)
+        self.assertEqual(next_remote_batch_size(8, 20.0), 8)
+
     def test_network_flows_and_local_reference(self):
         from generate_test_images import generate
 
