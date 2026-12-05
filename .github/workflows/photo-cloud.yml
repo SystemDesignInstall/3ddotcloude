@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - 'python/research/photo_to_cloud/**'
+      - 'mobile/android/desktop/**'
       - '.github/workflows/photo-cloud.yml'
   push:
     branches: [main]
     paths:
       - 'python/research/photo_to_cloud/**'
+      - 'mobile/android/desktop/**'
       - '.github/workflows/photo-cloud.yml'
 
 jobs:

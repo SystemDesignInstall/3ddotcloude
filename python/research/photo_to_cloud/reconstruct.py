@@ -17,6 +17,8 @@ import sys
 import threading
 import time
 
+from lan_features import FEATURE_MAX_IMAGE_SIZE, NodeError, Pairing, extract, extract_distributed, load_pycolmap
+
 from hardware_profile import recommended_threads as hardware_recommended_threads
 from hardware_profile import (
     cpu_model_name,
@@ -28,6 +30,10 @@ from hardware_profile import (
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".cr2"}
 MODES = ("sparse-cpu", "dense-cpu", "dense-amd", "dense-opencl")
+OPENMVS_QUALITY = {
+    "fast": (2, 1280),
+    "detail": (1, 2560),
+}
 MAX_THREADS = 64
 QUALITY_WARN_REGISTERED_RATIO = 0.80
 QUALITY_REJECT_REGISTERED_RATIO = 0.50
@@ -492,9 +498,12 @@ def save_report(path: Path, report: dict) -> None:
 
 def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 openmvs_dir: Path | None = None, colmap: Path | None = None,
-                cancel_file: Path | None = None) -> dict:
+                cancel_file: Path | None = None, *, quality_profile: str = "fast",
+                pairing: Pairing | None = None, reuse_features: bool = False) -> dict:
     if mode not in MODES or threads < 1 or threads > MAX_THREADS:
         raise ReconstructionError("Некорректный режим или число потоков (1–64).")
+    if quality_profile not in OPENMVS_QUALITY or (quality_profile != "fast" and mode != "dense-cpu"):
+        raise ReconstructionError("Выбранный профиль качества доступен только для плотного расчёта OpenMVS.")
 
     images = images.expanduser().resolve()
     output = output.expanduser().resolve()
@@ -532,12 +541,12 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
     # reconstruction wheel. This also keeps the output folder untouched when a
     # required runtime dependency is missing.
     try:
-        import pycolmap
         from PIL import Image  # noqa: F401
+        pycolmap = load_pycolmap()
     except ImportError as exc:
         raise ReconstructionError("Установите зависимости: python -m pip install -r requirements.txt") from exc
-    if pycolmap.__version__ != "4.2.1":
-        raise ReconstructionError(f"Нужен pycolmap 4.2.1; установлен {pycolmap.__version__}.")
+    except NodeError as exc:
+        raise ReconstructionError(str(exc)) from exc
     output.mkdir(parents=True, exist_ok=False)
     report = {
         "status": "running", "mode": mode, "input_directory": str(images),
@@ -566,6 +575,10 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
     if selected_gpu is not None:
         report.update(backend="COLMAP-CL 1.5 (внешний, эксперимент)", opencl_device=selected_gpu,
                       opencl_device_verified=False, backend_log="colmap-cl.log", opencl_stages={})
+    if mode == "dense-cpu":
+        resolution_level, max_resolution = OPENMVS_QUALITY[quality_profile]
+        report["dense_settings"] = {"profile": quality_profile, "resolution_level": resolution_level,
+                                    "min_resolution_px": 320, "max_resolution_px": max_resolution}
     report_path = output / "report.json"
     save_report(report_path, report)
     watch = CancellationWatch(cancel_file, pycolmap)
@@ -591,23 +604,72 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
             save_report(report_path, report)
         db, sparse = output / "database.db", output / "sparse"
         sparse.mkdir()
-        extraction = pycolmap.FeatureExtractionOptions()
-        extraction.num_threads, extraction.max_image_size, extraction.use_gpu = threads, 2000, False
         matching = pycolmap.FeatureMatchingOptions()
         matching.num_threads, matching.use_gpu = threads, False
         mapping = pycolmap.IncrementalPipelineOptions()
         mapping.num_threads, mapping.min_model_size = threads, min(10, len(paths))
         print(f"Параллелизм CPU: {threads} потоков (доступно логических: {logical_processor_count()}).", flush=True)
         print("1/4. Поиск особенностей на фотографиях (CPU)...", flush=True)
-        pycolmap.extract_features(db, processing_images, image_names=image_names,
-                                  extraction_options=extraction, device=pycolmap.Device.cpu,
-                                  cancellation_token=watch.token)
-        check_cancel(cancel_file)
+        from feature_cache import fingerprint, publish, restore
+        check = lambda: check_cancel(cancel_file)
+        cache_root = output.parent / ".spatial-sift-cache"
+        cache_stats = {"status": "disabled", "published": False}
+        report["feature_cache"] = cache_stats
+        key = None
+        hit = False
+        stage_started = time.monotonic()
+        if reuse_features:
+            cache_stats["status"] = "miss"
+            try:
+                key = fingerprint(processing_images, image_names, threads, pycolmap.__version__,
+                                  FEATURE_MAX_IMAGE_SIZE, check)
+                cache_stats["key"] = key
+                hit = restore(cache_root, key, db, image_names, check)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                cache_stats.update(status="unavailable", reason=str(exc))
+                print(f"Кэш SIFT недоступен: {exc}; обычный расчёт.", flush=True)
+        cache_stats["lookup_seconds"] = round(time.monotonic() - stage_started, 3)
+        extraction_started = time.monotonic()
+        if hit:
+            cache_stats["status"] = "hit"
+            report["compute_backends"]["feature_extraction"] = "cached CPU SIFT"
+            print("Признаки SIFT восстановлены из локального кэша.", flush=True)
+        elif pairing is None:
+            extract(pycolmap, db, processing_images, image_names, threads, watch.token)
+        else:
+            distributed = extract_distributed(
+                pycolmap, db, processing_images, image_names, threads, watch.token, pairing,
+                check, lambda message: print(message, flush=True),
+            )
+            report["lan_feature_extraction"] = distributed
+            if distributed["remote_images"]:
+                report["compute_backends"]["feature_extraction"] = "CPU (основной ПК и узел LAN)"
+        check()
+        report["feature_extraction_seconds"] = round(time.monotonic() - extraction_started, 3)
+        if key is not None and not hit:
+            publish_started = time.monotonic()
+            try:
+                if key == fingerprint(processing_images, image_names, threads, pycolmap.__version__,
+                                      FEATURE_MAX_IMAGE_SIZE, check):
+                    cache_stats["published"] = publish(cache_root, key, db, image_names, check)
+                else:
+                    cache_stats["status"] = "inputs_changed"
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                cache_stats["publish_error"] = str(exc)
+                print(f"Кэш SIFT не сохранён: {exc}", flush=True)
+            cache_stats["publish_seconds"] = round(time.monotonic() - publish_started, 3)
+        save_report(report_path, report)
+        check()
+
         def match_on_cpu():
             pycolmap.match_exhaustive(db, matching_options=matching, device=pycolmap.Device.cpu,
                                       cancellation_token=watch.token)
 
+        matching_started = time.monotonic()
+        report["matching_cache"] = {"status": "disabled", "published": False}
         if mode == "dense-opencl":
+            if reuse_features:
+                report["matching_cache"]["status"] = "unsupported_backend"
             print("2/4. Сопоставление фотографий на AMD OpenCL (эксперимент; при сбое — CPU)...", flush=True)
             opencl_command = [str(colmap), "exhaustive_matcher", "--database_path", str(db),
                               "--SiftMatching.use_gpu", "1", "--SiftMatching.num_threads", str(threads),
@@ -628,9 +690,43 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 report["opencl_stages"]["sift_matching"]["fallback_reason"] = match_result["fallback_reason"]
         else:
             print("2/4. Сопоставление фотографий (CPU)...", flush=True)
-            match_on_cpu()
+            from matching_cache import feature_identity, matching_key, publish_matches, restore_matches
+            matching_cache = report["matching_cache"]
+            match_root = output.parent / ".spatial-match-cache"
+            match_key = identity = None
+            match_hit = False
+            if reuse_features:
+                matching_cache["status"] = "miss"
+                lookup_started = time.monotonic()
+                try:
+                    identity = feature_identity(db, check)
+                    match_key = matching_key(identity, pycolmap.__version__, threads)
+                    matching_cache["key"] = match_key
+                    match_hit = restore_matches(match_root, match_key, db, image_names, identity, check)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    matching_cache.update(status="unavailable", reason=str(exc))
+                    print(f"Кэш сопоставления недоступен: {exc}; обычный расчёт.", flush=True)
+                matching_cache["lookup_seconds"] = round(time.monotonic() - lookup_started, 3)
+            if match_hit:
+                matching_cache["status"] = "hit"
+                report["compute_backends"]["feature_matching"] = "cached CPU exhaustive"
+                print("Соответствия CPU восстановлены из локального кэша.", flush=True)
+            else:
+                compute_started = time.monotonic()
+                match_on_cpu()
+                matching_cache["compute_seconds"] = round(time.monotonic() - compute_started, 3)
+            check()
             match_stats = verified_match_statistics(db)
+            if match_key is not None and not match_hit and match_stats["verified_image_pairs"] > 0:
+                publish_started = time.monotonic()
+                try:
+                    matching_cache["published"] = publish_matches(match_root, match_key, db, image_names, identity, check)
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    matching_cache["publish_error"] = str(exc)
+                    print(f"Кэш сопоставления не сохранён: {exc}", flush=True)
+                matching_cache["publish_seconds"] = round(time.monotonic() - publish_started, 3)
         check_cancel(cancel_file)
+        report["feature_matching_seconds"] = round(time.monotonic() - matching_started, 3)
         report["verified_matches"] = match_stats
         print(f"Геометрически подтверждённые пересечения: {match_stats['verified_image_pairs']} пар, "
               f"{match_stats['verified_inlier_matches']} соответствий.", flush=True)
@@ -715,9 +811,11 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 scene, dense_scene = output / "scene.mvs", output / "dense.mvs"
                 run_program([str(interface), "-i", str(workspace), "-o", str(scene),
                              "--image-folder", str(workspace / "images"), "--max-threads", str(threads)], output, cancel_file)
+                dense_started = time.monotonic()
                 run_program([str(densifier), "-i", str(scene), "-o", str(dense_scene),
-                             "--max-threads", str(threads), "--resolution-level", "2",
-                             "--min-resolution", "320", "--max-resolution", "1280"], output, cancel_file)
+                             "--max-threads", str(threads), "--resolution-level", str(resolution_level),
+                             "--min-resolution", "320", "--max-resolution", str(max_resolution)], output, cancel_file)
+                report["densify_seconds"] = round(time.monotonic() - dense_started, 3)
                 report["compute_backends"]["dense_stereo"] = "OpenMVS CPU"
                 result_path = output / "dense.ply"
             elif mode == "dense-opencl":
@@ -785,10 +883,13 @@ def main() -> int:
                         help=f"Потоки CPU (по умолчанию: {recommended_threads()}, максимум: {MAX_THREADS})")
     parser.add_argument("--openmvs-dir", type=Path)
     parser.add_argument("--colmap", type=Path)
+    parser.add_argument("--reuse-features", action="store_true", help="Локальный кэш признаков SIFT")
     parser.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
-        reconstruct(args.images, args.output, args.mode, args.threads, args.openmvs_dir, args.colmap, args.cancel_file)
+        reconstruct(args.images, args.output, args.mode, args.threads, args.openmvs_dir,
+                    args.colmap, args.cancel_file, pairing=Pairing.from_environment(),
+                    reuse_features=args.reuse_features)
         return 0
     except ReconstructionCancelled as exc:
         print(str(exc), file=sys.stderr, flush=True)
