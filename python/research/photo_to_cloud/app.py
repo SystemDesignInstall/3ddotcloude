@@ -86,8 +86,8 @@ class App(ResearchMixin):
     def __init__(self, root: tk.Tk, auto_configure_on_start: bool = True) -> None:
         self.root = root
         root.title("Spatial Photo Cloud")
-        root.geometry("860x890")
-        root.minsize(700, 680)
+        root.geometry("900x700")
+        root.minsize(760, 580)
         self.events: queue.Queue = queue.Queue()
         self.process: subprocess.Popen | None = None
         self.current_task: str | None = None
@@ -125,105 +125,155 @@ class App(ResearchMixin):
                     font.nametofont(name).configure(family=families["dejavu sans"])
         title_family = font.nametofont("TkDefaultFont").actual()["family"]
 
-        frame = ttk.Frame(root, padding=16)
+        frame = ttk.Frame(root, padding=12)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="Фотографии → 3D-модель", font=(title_family, 17, "bold")).pack(anchor="w")
-        ttk.Label(frame, text="Обработка на этом компьютере. Результат: облако, сетка и текстурированный GLB.").pack(anchor="w", pady=(4, 12))
-        self.path_row(frame, "Папка с фотографиями (CR2, JPG, PNG, TIFF)", self.images, self.choose_images)
-        self.path_row(frame, "Где сохранять результат", self.destination, self.choose_destination)
-        model_actions = ttk.Frame(frame)
-        model_actions.pack(fill="x", pady=(8, 0))
+        ttk.Label(frame, text="Spatial Photo Cloud", font=(title_family, 17, "bold")).pack(anchor="w")
+        ttk.Label(frame, text="Фотографии, облака точек, 3D-модели и мобильные съёмки.").pack(anchor="w", pady=(2, 8))
+        self.workspace = ttk.Notebook(frame)
+        self.workspace.pack(fill="x")
+        self.photo_tab = ttk.Frame(self.workspace, padding=10)
+        self.import_tab = ttk.Frame(self.workspace, padding=10)
+        self.cloud_tab = ttk.Frame(self.workspace, padding=10)
+        self.hardware_tab = ttk.Frame(self.workspace, padding=10)
+        for page, label in ((self.photo_tab, "Фотографии"), (self.import_tab, "Импорт"),
+                            (self.cloud_tab, "Облака и модели"), (self.hardware_tab, "Оборудование")):
+            self.workspace.add(page, text=label)
+        # Keep job controls together regardless of the active workspace.
+        self.job_buttons = []
+
+        def job_button(parent, text, command, **options):
+            def invoke():
+                if self.research_busy():
+                    return
+                try:
+                    command()
+                finally:
+                    self.sync_job_buttons()
+            button = ttk.Button(parent, text=text, command=invoke, **options)
+            self.job_buttons.append(button)
+            return button
+
+        photo = self.photo_tab
+        self.path_row(photo, "Папка с фотографиями (CR2, JPG, PNG, TIFF)", self.images, self.choose_images)
+        self.path_row(photo, "Где сохранять результат", self.destination, self.choose_destination)
+        model_actions = ttk.Frame(photo)
+        model_actions.pack(fill="x", pady=(10, 4))
         ttk.Label(model_actions, text="Качество модели").pack(side="left", padx=(0, 8))
         ttk.Combobox(model_actions, state="readonly", values=list(MODEL_QUALITY),
                      textvariable=self.model_quality, width=12).pack(side="left", padx=(0, 8))
-        self.start_button = ttk.Button(model_actions, text="Построить 3D-модель из фото", command=lambda: self.start(model=True),
-                                       state="disabled")
+        self.start_button = job_button(model_actions, "Построить 3D-модель из фото",
+                                       lambda: self.start(model=True), state="disabled")
         self.start_button.pack(side="left")
-        ttk.Label(frame, text="Режим отдельного построения облака").pack(anchor="w", pady=(8, 2))
-        self.mode_combo = ttk.Combobox(frame, state="readonly", values=list(MODES), textvariable=self.mode)
+        ttk.Label(photo, text="Режим отдельного построения облака").pack(anchor="w", pady=(8, 2))
+        self.mode_combo = ttk.Combobox(photo, state="readonly", values=list(MODES), textvariable=self.mode)
         self.mode_combo.pack(fill="x")
-        thread_row = ttk.Frame(frame)
-        thread_row.pack(fill="x", pady=(8, 0))
-        ttk.Label(thread_row, text="Потоки CPU").pack(side="left")
-        self.thread_spin = ttk.Spinbox(thread_row, from_=1, to=MAX_THREADS, width=6,
-                                       textvariable=self.threads)
-        self.thread_spin.pack(side="left", padx=(8, 8))
-        ttk.Label(thread_row, text=f"Можно изменить вручную (1–{MAX_THREADS})").pack(side="left")
-        hardware_row = ttk.Frame(frame)
-        hardware_row.pack(fill="x", pady=(7, 0))
-        self.hardware_label = ttk.Label(hardware_row, textvariable=self.hardware_status,
-                                        justify="left", wraplength=700)
-        self.hardware_label.pack(side="left", fill="x", expand=True)
-        self.auto_button = ttk.Button(hardware_row, text="Подобрать автоматически",
-                                      command=self.auto_configure)
-        self.auto_button.pack(side="right", padx=(8, 0))
-        node_row = ttk.Frame(frame)
-        node_row.pack(fill="x", pady=(6, 0))
-        ttk.Button(node_row, text="Подключить второй ПК…", command=self.configure_node).pack(side="left")
-        ttk.Label(node_row, textvariable=self.node_status).pack(side="left", padx=8)
-        self.path_row(frame, "Папка OpenMVS (плотное облако и текстурирование)", self.openmvs, self.choose_openmvs)
-        install_row = ttk.Frame(frame)
-        install_row.pack(fill="x", pady=(3, 0))
-        self.install_button = ttk.Button(install_row, text="Установить / обновить OpenMVS (22 МБ)", command=self.install_openmvs)
-        self.install_button.pack(side="left")
-        if os.name != "nt":
-            self.install_button.configure(state="disabled")
-        ttk.Label(install_row, text="OpenMVS: AGPL-3.0; загружается отдельно").pack(side="left", padx=8)
-        self.path_row(frame, "COLMAP-CL для OpenCL / отдельная сборка COLMAP с HIP", self.colmap, self.choose_colmap)
-        cl_row = ttk.Frame(frame)
-        cl_row.pack(fill="x", pady=(3, 0))
-        self.install_cl_button = ttk.Button(cl_row, text="Установить COLMAP-CL для AMD", command=self.install_colmap_cl)
-        self.install_cl_button.pack(side="left")
-        if os.name != "nt":
-            self.install_cl_button.configure(state="disabled")
-        ttk.Label(cl_row, text="Внешний экспериментальный движок; скачивается отдельно").pack(side="left", padx=8)
-        ttk.Label(frame, text="Масштаб результата по одним фотографиям неизвестен.").pack(anchor="w", pady=(10, 4))
+        self.cloud_start_button = job_button(photo, "Построить только облако", self.start)
+        self.cloud_start_button.pack(anchor="w", pady=(8, 2))
+        ttk.Label(photo, text="Масштаб результата по одним фотографиям неизвестен.",
+                  wraplength=660).pack(anchor="w", pady=(6, 0))
 
-        actions = ttk.Frame(frame)
-        actions.pack(fill="x", pady=(0, 8))
-        ttk.Button(actions, text="Построить только облако", command=self.start).pack(side="left")
-        self.open_button = ttk.Button(actions, text="Открыть папку результата", command=self.open_result, state="disabled")
-        self.open_button.pack(side="left", padx=8)
-        self.cancel_button = ttk.Button(actions, text="Остановить", command=self.cancel, state="disabled")
-        self.cancel_button.pack(side="left", padx=8)
-        viewer_actions = ttk.Frame(frame)
-        viewer_actions.pack(fill="x", pady=(0, 8))
-        self.preview_button = ttk.Button(viewer_actions, text="Открыть построенное облако", command=self.open_preview, state="disabled")
-        self.preview_button.pack(side="left")
-        ttk.Button(viewer_actions, text="Открыть готовый PLY…", command=self.choose_cloud).pack(side="left", padx=8)
-        self.mesh_button = ttk.Button(viewer_actions, text="Построить 3D-сетку из PLY…", command=self.build_mesh)
-        self.mesh_button.pack(side="left", padx=8)
-        texture_actions = ttk.Frame(frame)
-        texture_actions.pack(fill="x", pady=(0, 8))
-        self.texture_button = ttk.Button(texture_actions, text="Экспортировать текстурированную модель GLB…",
-                                         command=self.texture_mesh)
-        self.texture_button.pack(side="left")
-        capture_actions = ttk.Frame(frame)
-        capture_actions.pack(fill="x", pady=(0, 8))
-        self.a2_button = ttk.Button(capture_actions, text="Импорт съёмки A2 mapper…", command=self.import_a2)
+        imports = self.import_tab
+        ttk.Label(imports, text="Съёмки и исходные материалы", font=(title_family, 12, "bold")).pack(anchor="w")
+        ttk.Label(imports, text="Импортированные кадры можно использовать для реконструкции во вкладке «Фотографии».",
+                  wraplength=650).pack(anchor="w", pady=(4, 10))
+        for label, description, handler in (
+            ("Импорт Android ZIP…", "Spatial Capture: облако, кадры, траектория", self.import_android_scan),
+            ("Импорт видео…", "Обычное перспективное видео → фотографии", self.import_video),
+        ):
+            row = ttk.Frame(imports)
+            row.pack(fill="x", pady=4)
+            job_button(row, label, handler).pack(side="left")
+            ttk.Label(row, text=description, wraplength=350).pack(side="left", padx=8)
+        capture_actions = ttk.Frame(imports)
+        capture_actions.pack(fill="x", pady=(8, 4))
+        self.a2_button = job_button(capture_actions, "Импорт съёмки A2 mapper…", self.import_a2)
         self.a2_button.pack(side="left")
         self.a2_report_button = ttk.Button(capture_actions, text="Отчёт съёмки A2", command=self.open_a2_report)
         self.a2_report_button.pack(side="left", padx=8)
-        ttk.Button(capture_actions, text="Открыть съёмку…", command=self.choose_capture).pack(side="left")
-        android_actions = ttk.Frame(frame)
-        android_actions.pack(fill="x", pady=(0, 8))
-        ttk.Button(android_actions, text="Импорт Android ZIP…", command=self.import_android_scan).pack(side="left")
-        ttk.Label(android_actions, text="Spatial Capture: облако, кадры, траектория").pack(side="left", padx=8)
-        research_actions = ttk.Frame(frame)
-        research_actions.pack(fill="x", pady=(0, 8))
-        ttk.Button(research_actions, text="Импорт видео…", command=self.import_video).pack(side="left")
-        ttk.Button(research_actions, text="Объединить PLY…", command=self.merge_scans).pack(side="left", padx=8)
-        ttk.Button(research_actions, text="Очистить PLY…", command=self.cleanup_scan).pack(side="left")
-        ttk.Button(research_actions, text="Проект из PLY…", command=self.export_session_project).pack(side="left", padx=8)
-        ttk.Label(frame, textvariable=self.status).pack(anchor="w", pady=(0, 4))
+        job_button(imports, "Открыть съёмку A2…", self.choose_capture).pack(anchor="w", pady=4)
+
+        clouds = self.cloud_tab
+        ttk.Label(clouds, text="Просмотр, обработка и экспорт", font=(title_family, 12, "bold")).pack(anchor="w")
+        ttk.Label(clouds, text="Исходные PLY сохраняются при построении сетки, объединении и очистке.",
+                  wraplength=650).pack(anchor="w", pady=(4, 10))
+        cloud_actions = ttk.Frame(clouds)
+        cloud_actions.pack(fill="x")
+        cloud_actions.columnconfigure(0, weight=1, uniform="cloud-actions")
+        cloud_actions.columnconfigure(1, weight=1, uniform="cloud-actions")
+        self.mesh_button = job_button(cloud_actions, "Построить 3D-сетку из PLY…", self.build_mesh)
+        self.texture_button = job_button(cloud_actions, "Экспортировать текстурированную модель GLB…", self.texture_mesh)
+        for i, button in enumerate((
+            ttk.Button(cloud_actions, text="Открыть готовый PLY…", command=self.choose_cloud),
+            self.mesh_button,
+            job_button(cloud_actions, "Объединить PLY…", self.merge_scans),
+            job_button(cloud_actions, "Очистить PLY…", self.cleanup_scan),
+            self.texture_button,
+            job_button(cloud_actions, "Проект из PLY…", self.export_session_project),
+        )):
+            button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
+        ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
+                  wraplength=650).pack(anchor="w", pady=(8, 0))
+
+        hardware = self.hardware_tab
+        thread_row = ttk.Frame(hardware)
+        thread_row.pack(fill="x")
+        ttk.Label(thread_row, text="Потоки CPU").pack(side="left")
+        self.thread_spin = ttk.Spinbox(thread_row, from_=1, to=MAX_THREADS, width=6,
+                                       textvariable=self.threads)
+        self.thread_spin.pack(side="left", padx=8)
+        ttk.Label(thread_row, text=f"Можно изменить вручную (1–{MAX_THREADS})").pack(side="left")
+        hardware_row = ttk.Frame(hardware)
+        hardware_row.pack(fill="x", pady=(6, 0))
+        self.hardware_label = ttk.Label(hardware_row, textvariable=self.hardware_status,
+                                        justify="left", wraplength=420)
+        self.hardware_label.pack(side="left", fill="x", expand=True)
+        self.auto_button = job_button(hardware_row, "Подобрать автоматически", self.auto_configure)
+        self.auto_button.pack(side="right", padx=(8, 0))
+        node_row = ttk.Frame(hardware)
+        node_row.pack(fill="x", pady=(6, 0))
+        job_button(node_row, "Подключить второй ПК…", self.configure_node).pack(side="left")
+        ttk.Label(node_row, textvariable=self.node_status, wraplength=330).pack(side="left", padx=8)
+        self.path_row(hardware, "Папка OpenMVS (плотное облако и текстурирование)", self.openmvs, self.choose_openmvs)
+        install_row = ttk.Frame(hardware)
+        install_row.pack(fill="x", pady=(3, 0))
+        self.install_button = job_button(install_row, "Установить / обновить OpenMVS", self.install_openmvs)
+        self.install_button.pack(side="left")
+        ttk.Label(install_row, text="AGPL-3.0; загружается отдельно").pack(side="left", padx=8)
+        self.path_row(hardware, "COLMAP-CL для OpenCL / отдельная сборка COLMAP с HIP", self.colmap, self.choose_colmap)
+        cl_row = ttk.Frame(hardware)
+        cl_row.pack(fill="x", pady=(3, 0))
+        self.install_cl_button = job_button(cl_row, "Установить COLMAP-CL для AMD", self.install_colmap_cl)
+        self.install_cl_button.pack(side="left")
+        ttk.Label(cl_row, text="Внешний экспериментальный движок", wraplength=350).pack(side="left", padx=8)
+
+        # The result, cancellation and diagnostics never disappear when changing tabs.
+        actions = ttk.Frame(frame)
+        actions.pack(fill="x", pady=(8, 6))
+        self.open_button = ttk.Button(actions, text="Открыть папку результата", command=self.open_result, state="disabled")
+        self.open_button.pack(side="left")
+        self.preview_button = ttk.Button(actions, text="Открыть построенное облако", command=self.open_preview, state="disabled")
+        self.preview_button.pack(side="left", padx=8)
+        self.cancel_button = ttk.Button(actions, text="Остановить", command=self.cancel, state="disabled")
+        self.cancel_button.pack(side="right")
+        ttk.Label(frame, textvariable=self.status, wraplength=690).pack(anchor="w", pady=(0, 4))
         self.progress = ttk.Progressbar(frame, mode="indeterminate")
-        self.progress.pack(fill="x", pady=(0, 8))
-        self.log = scrolledtext.ScrolledText(frame, height=11, state="disabled", wrap="word")
+        self.progress.pack(fill="x", pady=(0, 6))
+        ttk.Label(frame, text="Журнал обработки").pack(anchor="w")
+        self.log = scrolledtext.ScrolledText(frame, height=6, state="disabled", wrap="word")
         self.log.pack(fill="both", expand=True)
+        self.sync_job_buttons()
         root.protocol("WM_DELETE_WINDOW", self.close)
         if auto_configure_on_start:
             root.after(100, self.auto_configure)
         root.after(100, self.read_events)
+
+    def sync_job_buttons(self) -> None:
+        busy = bool(self.research_busy())
+        for button in self.job_buttons:
+            platform_blocked = os.name != "nt" and button in (self.install_button, self.install_cl_button)
+            desired = "disabled" if busy or platform_blocked else "normal"
+            if str(button.cget("state")) != desired:
+                button.configure(state=desired)
 
     @staticmethod
     def path_row(parent: ttk.Frame, label: str, variable: tk.StringVar, command) -> None:
@@ -256,6 +306,8 @@ class App(ResearchMixin):
             self.colmap.set(value)
 
     def configure_node(self) -> None:
+        if self.research_busy():
+            return
         code = simpledialog.askstring(
             "Вычисления на двух ПК",
             "На втором ПК запустите START_SECOND_PC.bat. Вставьте код подключения из его окна.\n"
@@ -835,6 +887,7 @@ class App(ResearchMixin):
                         return
         except queue.Empty:
             pass
+        self.sync_job_buttons()
         self.root.after(100, self.read_events)
 
     def open_result(self) -> None:
@@ -1055,10 +1108,26 @@ def main() -> int:
     if sys.argv[1:2] == ["--ui-smoke-test"]:
         window = tk.Tk()
         window.withdraw()
-        App(window, auto_configure_on_start=False)
-        window.update()
+        app = App(window, auto_configure_on_start=False)
+        window.update_idletasks()
+        assert len(app.workspace.tabs()) == 4
+        for page in (app.photo_tab, app.import_tab, app.cloud_tab, app.hardware_tab):
+            app.workspace.select(page)
+            window.update_idletasks()
+            assert app.workspace.select() == str(page)
+        assert app.cancel_button.master is app.open_button.master is app.preview_button.master
+        assert app.cancel_button.master.master is app.workspace.master
+        for button in (app.start_button, app.cloud_start_button, app.mesh_button, app.texture_button, app.a2_button):
+            assert str(button.cget("state")) == "normal"
+        app.process = object()
+        app.sync_job_buttons()
+        assert all(str(button.cget("state")) == "disabled" for button in app.job_buttons)
+        app.process = None
+        app.sync_job_buttons()
+        assert str(app.cloud_start_button.cget("state")) == "normal"
+        assert str(app.install_button.cget("state")) == ("normal" if os.name == "nt" else "disabled")
         window.destroy()
-        print("Spatial Photo Cloud: GUI initialized")
+        print("Spatial Photo Cloud: GUI initialized; tabs and job-control states OK")
         return 0
     window = tk.Tk()
     App(window)
