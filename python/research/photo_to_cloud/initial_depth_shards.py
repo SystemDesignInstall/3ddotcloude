@@ -257,7 +257,7 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action",required=True)
-    for name in ("plan","run","assemble"):
+    for name in ("plan","run","assemble","refine"):
         action = actions.add_parser(name)
         action.add_argument("--job",type=Path,required=True)
         action.add_argument("--output",type=Path,required=True)
@@ -271,16 +271,22 @@ def main(argv=None):
         elif name == "run":
             action.add_argument("--index",type=int,required=True)
             action.add_argument("--threads",type=int,required=True)
-        else:
+        elif name == "assemble":
             action.add_argument("--shards",type=Path,nargs="+",required=True)
+        else:
+            action.add_argument("--barrier",type=Path,required=True)
+            action.add_argument("--threads",type=int,required=True)
     args = parser.parse_args(argv)
     try:
         if args.action == "plan":
             report = create_plan(args.job,args.output,args.openmvs_dir,args.weights,args.batch_size,args.cancel_file)
         elif args.action == "run":
             report = run_shard(args.job,args.plan,args.output,args.openmvs_dir,args.index,args.threads,args.cancel_file)
-        else:
+        elif args.action == "assemble":
             report = assemble(args.job,args.plan,args.shards,args.output,args.openmvs_dir,args.cancel_file)
+        else:
+            from initial_depth_refine import refine
+            report = refine(args.job,args.plan,args.barrier,args.output,args.openmvs_dir,args.threads,args.cancel_file)
         print(canonical({k:v for k,v in report.items() if k not in ("maps","shards","camera_ids")}).decode())
         return 0
     except ReconstructionCancelled:
