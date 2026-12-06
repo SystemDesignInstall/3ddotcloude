@@ -24,6 +24,16 @@
 # backends (AGPL-3.0, LGPL-2.1) are WARNINGS here: they may only enter the
 # product through the separate-adapter process after legal review.
 dependencies:
+  - name: meshoptimizer
+    repository: https://github.com/zeux/meshoptimizer
+    version: user-installed-unpinned
+    code_license: MIT
+    model_license: null
+    commercial_use: yes
+    redistribution: conditional
+    status: planned
+    notes: Optional external gltfpack executable for isolated visual GLB export research. No binary bundled or automatically downloaded; exact executable SHA-256 recorded. Pin and review complete distribution before production inclusion.
+    security_notes: Only use trusted user-installed executables; native performance and visual equivalence not yet verified.
   - name: laspy
     repository: https://github.com/laspy/laspy
     version: "2.6.1"
