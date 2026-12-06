@@ -62,3 +62,19 @@ class DensePoolTests(TestCase):
             results = probe_pool(("a","b"))
         self.assertEqual(sorted(t for _,t in results if t is not None),[8])
         self.assertEqual(sum(t is None for _,t in results),1)
+
+
+class ParallelPlanTests(TestCase):
+    def test_assigns_distinct_jobs_and_nodes(self):
+        from dense_scheduler import parallel_plan
+        codes = tuple(f"127.0.0.{i}:8462/" + "a"*64 + "." + "b"*32 for i in range(1,4))
+        rows = [{"id":"a","job_id":"x","status":"queued"},
+                {"id":"b","job_id":"x","status":"queued"},
+                {"id":"c","job_id":"y","status":"queued"}]
+        result = parallel_plan(rows, list(zip(codes,(8,16,4))), codes)
+        self.assertEqual([(r["id"],c) for r,c in result],[("a",codes[1]),("c",codes[0])])
+        rows[0].update(status="running",node="127.0.0.2:8462")
+        self.assertEqual([(r["id"],c) for r,c in parallel_plan(rows,list(zip(codes,(8,16,4))),codes)],
+                         [("c",codes[0])])
+        rows[0]["node"] = None
+        self.assertEqual(parallel_plan(rows,list(zip(codes,(8,16,4))),codes),[])

@@ -24,8 +24,15 @@ class DenseQueue:
                 job_id TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
                 result TEXT, created REAL NOT NULL, updated REAL NOT NULL, error TEXT
             )""")
-            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_running
-                          ON jobs(status) WHERE status = 'running'""")
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "node" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN node TEXT")
+            db.execute("DROP INDEX IF EXISTS one_running")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_running_per_node
+                          ON jobs(node) WHERE status='running' AND node IS NOT NULL""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS one_running_per_job
+                          ON jobs(job_id) WHERE status='running'""")
 
     @contextmanager
     def connect(self):
@@ -50,19 +57,24 @@ class DenseQueue:
                        "VALUES(?,?,?,?,'queued',?,?)", (key,str(source),str(parent),job_id,now,now))
         return key
 
-    def claim(self, key):
+    def claim(self, key, node=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
             if row is None or row["status"] not in RETRYABLE:
                 raise ValueError("Job cannot be started in this state")
-            if db.execute("SELECT 1 FROM jobs WHERE status='running'").fetchone():
-                raise ValueError("A queue job is already running")
+            if node is not None and (not isinstance(node, str) or not node or len(node) > 512):
+                raise ValueError("Invalid node identity")
+            # Legacy running rows have no endpoint. Block until explicitly recovered.
+            if db.execute("SELECT 1 FROM jobs WHERE status='running' "
+                          "AND (? IS NULL OR node IS NULL OR node=? OR job_id=?)",
+                          (node,node,row["job_id"])).fetchone():
+                raise ValueError("Node or job already running; recover legacy attempts first")
             attempt = row["attempts"] + 1
             result = Path(row["output_parent"]) / ("dense-result-" + key + "-" + uuid.uuid4().hex)
-            db.execute("UPDATE jobs SET status='running',attempts=?,result=?,updated=?,error=NULL WHERE id=?",
-                       (attempt,str(result),time.time(),key))
-            return {**dict(row), "status":"running", "attempts":attempt, "result":str(result)}
+            db.execute("UPDATE jobs SET status='running',attempts=?,result=?,updated=?,error=NULL,node=? WHERE id=?",
+                       (attempt,str(result),time.time(),node,key))
+            return {**dict(row), "status":"running", "attempts":attempt, "result":str(result), "node":node}
 
     def finish(self, key, attempt, status, error=None):
         if status not in ("succeeded", "failed", "cancelled", "interrupted"):

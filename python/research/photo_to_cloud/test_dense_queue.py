@@ -45,3 +45,44 @@ class QueueTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParallelQueueTests(unittest.TestCase):
+    def test_distinct_nodes_and_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = root / "job"
+            job.mkdir()
+            q = DenseQueue(root / "queue.sqlite")
+            a,b,c = [q.add(job,root,x) for x in ("one","two","one")]
+            first = q.claim(a,"pc1:8462")
+            with self.assertRaises(ValueError):
+                q.claim(b,"pc1:8462")
+            second = q.claim(b,"pc2:8462")
+            with self.assertRaises(ValueError):
+                q.claim(c,"pc3:8462")
+            q.finish(a,first["attempts"],"succeeded")
+            q.claim(c,"pc1:8462")
+            q.finish(b,second["attempts"],"failed")
+
+    def test_migrates_old_database_without_replaying(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = root / "job"
+            job.mkdir()
+            q = DenseQueue(root / "queue.sqlite")
+            a,b = [q.add(job,root,x) for x in ("one","two")]
+            q.claim(a)
+            with closing(sqlite3.connect(q.path)) as db, db:
+                db.execute("DROP INDEX one_running_per_node")
+                db.execute("DROP INDEX one_running_per_job")
+                db.execute("ALTER TABLE jobs DROP COLUMN node")
+                db.execute("CREATE UNIQUE INDEX one_running ON jobs(status) WHERE status='running'")
+            reopened = DenseQueue(q.path)
+            self.assertIsNone(reopened.rows()[0]["node"])
+            with self.assertRaises(ValueError):
+                reopened.claim(b,"pc2")
+            reopened.mark_interrupted(a,1)
+            reopened.claim(b,"pc2")
