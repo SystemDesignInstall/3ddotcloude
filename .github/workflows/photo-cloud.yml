@@ -44,3 +44,4 @@ jobs:
         run: |
           python -c "import open3d; assert open3d.__version__ == '0.19.0'"
           python -m unittest test_open3d_cleanup.StatisticalCleanupTests.test_native_removes_isolated_outlier -v
+          python -m unittest test_open3d_bridge.BridgeTests.test_native_external_worker -v
