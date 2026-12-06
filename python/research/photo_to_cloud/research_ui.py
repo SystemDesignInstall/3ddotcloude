@@ -285,6 +285,27 @@ class ResearchMixin:
         if out is not None:
             self.start_research('clean', out, [source, out, '--voxel', voxel, '--radius', radius, '--min-neighbors', neighbors])
 
+    def open_dense_queue(self):
+        from dense_queue_ui import DenseQueueDialog
+        try:
+            DenseQueueDialog(self)
+        except Exception as error:
+            messagebox.showerror('Очередь', str(error), parent=self.root)
+
+    def finish_dense_queue(self, code):
+        active = getattr(self, 'dense_queue_active', None)
+        if active is None:
+            return
+        store, key, attempt, job_id = active
+        self.dense_queue_active = None
+        report = dense_job_report(self.result_dir, result=True) if code == 0 else None
+        status = ('cancelled' if self.cancel_requested or code == 130 else
+                  'succeeded' if report and report['job_id'] == job_id else 'failed')
+        try:
+            store.finish(key, attempt, status, None if status == 'succeeded' else 'See worker log')
+        except Exception as error:
+            self.append_log(f'Не удалось обновить очередь: {error}\n')
+
     def prepare_dense_job(self):
         if self.research_busy():
             return
@@ -352,6 +373,8 @@ class ResearchMixin:
         threading.Thread(target=self.consume, args=(self.process,), daemon=True).start()
 
     def finish_research(self, task, code):
+        if task == 'research-dense-send':
+            self.finish_dense_queue(code)
         if self.cancel_requested or code == 130:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')

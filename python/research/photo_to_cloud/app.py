@@ -100,6 +100,7 @@ class App(ResearchMixin):
         self.installing = False
         self.close_after_cancel = False
         self.result_dir: Path | None = None
+        self.dense_queue_active = None
         self.viewer_hosts = []
         self.detecting_hardware = False
         self.opening_capture = False
@@ -219,6 +220,7 @@ class App(ResearchMixin):
             job_button(cloud_actions, "Отправить плотное задание…", self.send_dense_job),
         )):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
+        job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue).pack(anchor="w", pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
                   wraplength=650).pack(anchor="w", pady=(8, 0))
 
