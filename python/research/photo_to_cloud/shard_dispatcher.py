@@ -7,7 +7,8 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
-from queue import Queue, Empty
+from collections import deque
+from threading import Condition
 import time
 
 from initial_depth_shards import validate_plan, verify_shard, safe_directory
@@ -43,7 +44,9 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
     folder = dest/plan["plan_id"]
     folder.mkdir(exist_ok=True)
     safe_directory(folder)
-    pending = Queue()
+    pending = deque()
+    condition = Condition()
+    in_flight = 0
     results = {}
     started = time.monotonic()
     for assignment in plan["shards"]:
@@ -54,9 +57,10 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
             verify_shard(plan,target,index,check)
             results[index] = {"index":index,"state":"reused","path":str(target)}
         else:
-            pending.put(index)
+            pending.append(index)
 
     def worker(number,node):
+        nonlocal in_flight
         check()
         try:
             health = capability(node)
@@ -68,10 +72,14 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
         completed = []
         while True:
             check()
-            try:
-                index = pending.get_nowait()
-            except Empty:
-                return {"node":number,"state":"finished","shards":completed}
+            with condition:
+                while not pending and in_flight:
+                    condition.wait(timeout=.2)
+                    check()
+                if not pending:
+                    return {"node":number,"state":"finished","shards":completed}
+                index = pending.popleft()
+                in_flight += 1
             target = folder/f"shard-{index:06d}"
             try:
                 submit_shard(job,plan_dir,index,target,node,check)
@@ -81,14 +89,19 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
             except Exception:
                 # A failed node is retired for this invocation. Another healthy
                 # node may take the unfinished assignment. Never overwrite output.
-                if not target.exists() and not target.is_symlink():
-                    pending.put(index)
+                with condition:
+                    if not target.exists() and not target.is_symlink():
+                        pending.append(index)
                 return {"node":number,"state":"failed","shards":completed,
                         "failed_index":index}
+            finally:
+                with condition:
+                    in_flight -= 1
+                    condition.notify_all()
             completed.append({"index":index,"state":"computed","path":str(target),"node":number})
 
     node_reports = []
-    if not pending.empty():
+    if pending:
         with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
             futures = [pool.submit(worker,i,node) for i,node in enumerate(nodes)]
             for future in futures:
