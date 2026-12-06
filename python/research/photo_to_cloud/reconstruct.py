@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from contextlib import closing
 import json
 import math
 import os
@@ -114,7 +115,7 @@ def match_with_opencl_fallback(database: Path, opencl_match, cpu_match, logger=p
 
 def reset_matches(database: Path) -> None:
     """Discard only pair results, leaving calibration and features intact."""
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("DELETE FROM two_view_geometries")
         connection.execute("DELETE FROM matches")
 
@@ -814,27 +815,31 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
         models = pycolmap.incremental_mapping(db, processing_images, sparse, options=mapping,
                                               cancellation_token=watch.token)
         check_cancel(cancel_file)
+        mapping_seconds = time.monotonic() - mapping_started
         if pairing_report["effective"] == "sequential":
             retry_reason = sequential_retry_reason(models, len(image_names))
             pairing_report["initial_registered_images"] = max(
                 (model.num_reg_images() for model in models.values()), default=0)
-            pairing_report["initial_mapping_seconds"] = round(time.monotonic() - mapping_started, 3)
+            pairing_report["initial_mapping_seconds"] = round(mapping_seconds, 3)
             if retry_reason:
-                retry_started = time.monotonic()
                 # Preserve the first attempt for diagnosis; never merge its models
                 # into the full-matching reconstruction.
                 sparse.rename(output / "sparse-sequential-attempt")
                 sparse.mkdir()
                 models = None
+                retry_started = time.monotonic()
                 match_stats = fallback_exhaustive(retry_reason)
-                report["feature_matching_seconds"] += round(time.monotonic() - retry_started, 3)
+                pairing_report["fallback_matching_seconds"] = round(time.monotonic() - retry_started, 3)
+                report["feature_matching_seconds"] += pairing_report["fallback_matching_seconds"]
                 report["verified_matches"] = match_stats
                 save_report(report_path, report)
                 if match_stats["verified_image_pairs"] > 0:
+                    second_mapping_started = time.monotonic()
                     models = pycolmap.incremental_mapping(db, processing_images, sparse, options=mapping,
                                                          cancellation_token=watch.token)
                     check()
-        report["camera_mapping_seconds"] = round(time.monotonic() - mapping_started, 3)
+                    mapping_seconds += time.monotonic() - second_mapping_started
+        report["camera_mapping_seconds"] = round(mapping_seconds, 3)
         if not models:
             message = "Подтверждённые пары найдены, но COLMAP не смог собрать из них модель камер."
             report["reconstruction_quality"] = failed_reconstruction_quality(

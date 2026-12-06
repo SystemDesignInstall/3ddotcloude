@@ -166,6 +166,9 @@ def verify_lan_reconstruction(command: list[str], images: Path, root: Path) -> N
                                                 matching_strategy="sequential"), root, "sequence")
     assert sequential["matching_strategy"]["requested"] == "sequential", sequential
     assert sequential["matching_strategy"]["effective"] in ("sequential", "exhaustive"), sequential
+    assert sequential["matching_strategy"]["initial_verified_pairs"] > 0, sequential
+    assert not str(sequential["matching_strategy"]["fallback_reason"]).startswith("sequential_matcher_error"), sequential
+    assert sequential["feature_matching_seconds"] >= 0 and sequential["camera_mapping_seconds"] >= 0, sequential
     assert sequential["matching_cache"]["status"] == "unsupported_strategy", sequential
     assert sequential["registered_images"] >= 3 and sequential["point_count"] > 0, sequential
     assert feature_rows(sequential_db) == expected_rows
