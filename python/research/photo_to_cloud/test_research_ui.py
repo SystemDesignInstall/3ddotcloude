@@ -112,6 +112,41 @@ class ResearchUiTests(unittest.TestCase):
             ui.finish_research('research-android', 0)
             ui.preview_button.configure.assert_called_with(state='disabled')
 
+    def test_hip_dialog_routes_to_worker(self):
+        ui = ResearchMixin()
+        ui.process = None
+        ui.installing = ui.detecting_hardware = False
+        ui.root = Mock()
+        ui.threads = Mock()
+        ui.threads.get.return_value = '16'
+        ui.research_destination = Mock(return_value=Path('result'))
+        ui.start_research = Mock()
+        with patch('research_ui.messagebox.askyesno', return_value=True), \
+             patch('research_ui.filedialog.askdirectory', return_value='workspace'), \
+             patch('research_ui.filedialog.askopenfilename', return_value='colmap.exe'), \
+             patch('research_ui.simpledialog.askinteger', side_effect=[2, 2560]):
+            ui.replay_hip_dense()
+        ui.start_research.assert_called_once_with('hip-replay', Path('result'),
+            ['--workspace','workspace','--output',Path('result'),'--colmap','colmap.exe',
+             '--gpu-index',2,'--max-image-size',2560,'--threads',16])
+
+    def test_hip_completion_does_not_claim_gpu_verified(self):
+        with tempfile.TemporaryDirectory() as d:
+            ui = ResearchMixin()
+            ui.result_dir = Path(d)
+            ui.cancel_requested = False
+            ui.status, ui.preview_button = Mock(), Mock()
+            (ui.result_dir/'dense.ply').touch()
+            (ui.result_dir/'report.json').write_text(json.dumps({
+                'schema':'spatial.photo.colmap-dense-replay.v1','point_count':123}))
+            ui.finish_research('research-hip-replay', 0)
+            ui.preview_button.configure.assert_called_with(state='normal')
+            self.assertIn('123', ui.status.set.call_args.args[0])
+            self.assertIn('не подтверждены', ui.status.set.call_args.args[0])
+            ui.cancel_requested = True
+            ui.finish_research('research-hip-replay', 130)
+            ui.preview_button.configure.assert_called_with(state='disabled')
+
     def test_busy_commands_do_not_open_dialogs(self):
         ui = ResearchMixin()
         ui.process = object()

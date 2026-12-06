@@ -174,6 +174,7 @@ class App(ResearchMixin):
         self.mode_combo.pack(fill="x")
         self.cloud_start_button = job_button(photo, "Построить только облако", self.start)
         self.cloud_start_button.pack(anchor="w", pady=(8, 2))
+        job_button(photo, "Повторить плотный расчёт — COLMAP HIP…", self.replay_hip_dense).pack(anchor="w", pady=(3, 2))
         ttk.Checkbutton(photo, text="Повторно использовать SIFT и сопоставления CPU (локальный кэш)",
                         variable=self.reuse_features).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(photo, text="Последовательные кадры (CPU, эксперимент; имена в порядке съёмки)",
@@ -991,7 +992,7 @@ class App(ResearchMixin):
         if self.process and self.cancel_file is not None:
             try:
                 self.cancel_requested = True
-                if self.current_task in ("research-dense-create", "research-dense-send"):
+                if self.current_task in ("research-dense-create", "research-dense-send", "research-hip-replay"):
                     self.cancel_file.write_text("cancel\n", encoding="ascii")
                 elif self.current_task and self.current_task.startswith("research-"):
                     # Research workers write only to new output directories.

@@ -90,10 +90,26 @@ def main(argv=None):
     cleanup.add_argument('--voxel', type=float, default=0.0)
     cleanup.add_argument('--radius', type=float, default=0.0)
     cleanup.add_argument('--min-neighbors', type=int, default=3)
+    hip = sub.add_parser('hip-replay')
+    hip.add_argument('--workspace', dest='source', type=Path, required=True)
+    hip.add_argument('--output', dest='destination', type=Path, required=True)
+    hip.add_argument('--colmap', type=Path, required=True)
+    hip.add_argument('--gpu-index', type=int, default=0)
+    hip.add_argument('--max-image-size', type=int, default=1600)
+    hip.add_argument('--threads', type=int, default=8)
+    hip.add_argument('--cancel-file', type=Path)
     args = vars(p.parse_args(argv))
     operation = args.pop('operation')
     try:
-        if operation == 'android':
+        if operation == 'hip-replay':
+            from hip_dense_replay import replay
+            from reconstruct import ReconstructionCancelled
+            try:
+                report = replay(**args)
+            except ReconstructionCancelled:
+                return 130
+            report = {k: v for k, v in report.items() if k != 'input_files'}
+        elif operation == 'android':
             report = import_android(**args)
         elif operation == 'video':
             from video_keyframes import select_video

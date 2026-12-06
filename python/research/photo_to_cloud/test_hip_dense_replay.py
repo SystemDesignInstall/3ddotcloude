@@ -93,6 +93,18 @@ class DenseReplayTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(self.out.exists())
 
+    def test_research_worker_dispatch(self):
+        from unittest.mock import patch
+        from research_worker import main
+        args = ['hip-replay', '--workspace', str(self.ws), '--output', str(self.out),
+                '--colmap', str(self.exe), '--gpu-index', '1', '--threads', '16']
+        with patch('hip_dense_replay.replay', return_value={'point_count':1}) as engine:
+            self.assertEqual(main(args), 0)
+            self.assertEqual(engine.call_args.kwargs['gpu_index'], 1)
+            self.assertEqual(engine.call_args.kwargs['threads'], 16)
+        with patch('hip_dense_replay.replay', side_effect=ReconstructionCancelled('cancelled')):
+            self.assertEqual(main(args), 130)
+
     def test_input_identity_stable_across_gpu_settings(self):
         first = self.run_replay()
         self.out = self.root / "second"

@@ -318,6 +318,42 @@ class ResearchMixin:
         if dialog is not None and dialog.winfo_exists():
             dialog.on_finished(status)
 
+    def replay_hip_dense(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        if not messagebox.askyesno('COLMAP HIP — эксперимент',
+                'Нужна отдельная проверенная сборка COLMAP с HIP. '
+                'Совместимость GPU не подтверждается приложением. '
+                'Исходные камеры и фотографии останутся без изменений. Продолжить?',
+                parent=self.root):
+            return
+        source = filedialog.askdirectory(title='Папка реконструкции или dense_workspace', parent=self.root)
+        if not source:
+            return
+        engine = filedialog.askopenfilename(title='Отдельный COLMAP с HIP (не COLMAP-CL)',
+            filetypes=[('Программа', '*.exe'), ('Все файлы', '*')], parent=self.root)
+        if not engine:
+            return
+        gpu = simpledialog.askinteger('GPU', 'Индекс GPU в выбранной сборке COLMAP',
+            initialvalue=0, minvalue=0, maxvalue=63, parent=self.root)
+        if gpu is None:
+            return
+        size = simpledialog.askinteger('Разрешение', 'Максимальный размер изображения, px',
+            initialvalue=1600, minvalue=320, maxvalue=8192, parent=self.root)
+        if size is None:
+            return
+        try:
+            threads = int(self.threads.get())
+            if not 1 <= threads <= 64:
+                raise ValueError()
+        except (ValueError, TypeError):
+            messagebox.showerror('Потоки CPU', 'Укажите число потоков от 1 до 64.', parent=self.root)
+            return
+        out = self.research_destination('hip-dense')
+        if out is not None:
+            self.start_research('hip-replay', out, ['--workspace', source, '--output', out,
+                '--colmap', engine, '--gpu-index', gpu, '--max-image-size', size, '--threads', threads])
+
     def prepare_dense_job(self):
         if self.research_busy():
             return
@@ -361,7 +397,8 @@ class ResearchMixin:
         if node_code:
             environment['SPATIAL_PHOTO_NODE'] = node_code
         command = (dense_job_command(dense_action, args, cancel_file) if dense_action
-                   else research_command(operation, args))
+                   else research_command(operation, [*args, '--cancel-file', cancel_file]
+                                         if operation == 'hip-replay' else args))
         try:
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
@@ -379,7 +416,8 @@ class ResearchMixin:
                        self.texture_button, self.install_button, self.install_cl_button, self.auto_button):
             button.configure(state='disabled')
         self.cancel_button.configure(state='normal')
-        self.status.set({'create':'Подготовка плотного задания…', 'send':'Подключение и отправка на второй ПК…'}.get(dense_action, 'Экспериментальная обработка на CPU…'))
+        self.status.set('COLMAP: плотный расчёт, HIP запрошен…' if operation == 'hip-replay' else
+            {'create':'Подготовка плотного задания…', 'send':'Подключение и отправка на второй ПК…'}.get(dense_action, 'Экспериментальная обработка на CPU…'))
         self.append_log(f'\nРезультат: {out}\n')
         self.progress.start(15)
         threading.Thread(target=self.consume, args=(self.process,), daemon=True).start()
@@ -402,6 +440,21 @@ class ResearchMixin:
                 self.preview_button.configure(state='normal')
                 self.status.set(f"Второй ПК: получено {report['point_count']} точек. Масштаб исходных камер не изменён.")
                 return
+        if code == 0 and task == 'research-hip-replay':
+            try:
+                path = self.result_dir/'report.json'
+                if path.stat().st_size > 64 * 1024**2:
+                    raise ValueError('report too large')
+                report = json.loads(path.read_text(encoding='utf-8'))
+                if (report.get('schema') != 'spatial.photo.colmap-dense-replay.v1'
+                        or type(report.get('point_count')) is not int or report['point_count'] < 1
+                        or not (self.result_dir/'dense.ply').is_file()):
+                    raise ValueError('invalid report')
+                self.preview_button.configure(state='normal')
+                self.status.set(f"COLMAP: {report['point_count']} точек. GPU и метрическая точность не подтверждены.")
+                return
+            except (OSError, ValueError, AttributeError):
+                pass
         if code == 0 and task == 'research-android':
             report = android_report(self.result_dir)
             if report is not None and (report['frames'] or report['points']):
