@@ -278,6 +278,17 @@ if __name__ == "__main__":
         with running_node([str(args.executable)], lan_root, "photo-to-glb") as (_, _, code):
             check_model(args.executable, args.images, args.output, args.openmvs, node_code=code)
         check_model(args.executable, args.images, args.output, args.openmvs, quality="detail")
+        prepared_from_photos = args.output / "prepared-from-photos"
+        subprocess.run([str(args.executable),"--initial-depth-shard","prepare-photos","--images",str(args.images),
+                        "--output",str(prepared_from_photos),"--threads","4","--quality","fast"],check=True,timeout=600)
+        prepared_manifest = json.loads((prepared_from_photos/"job.json").read_text(encoding="utf-8"))
+        calibration = json.loads((prepared_from_photos/"calibration-report.json").read_text(encoding="utf-8"))
+        if (prepared_manifest.get("schema")!="spatial.photo.portable-dense.v1"
+                or calibration.get("dense_workspace_only") is not True
+                or calibration.get("compute_backends",{}).get("dense_stereo")!="not run"
+                or calibration.get("registered_images",0)<3
+                or not (prepared_from_photos/"workspace/sparse/images.bin").is_file()):
+            raise RuntimeError("Photo preparation did not produce calibrated inputs without dense stereo")
         portable_job = args.output / "portable-job"
         portable_result = args.output / "portable-result"
         subprocess.run([str(args.executable), "--dense-job", "create", "--workspace",

@@ -153,13 +153,21 @@ class DistributedSettingsDialog(simpledialog.Dialog):
         super().__init__(parent,title="Распределённое плотное облако · эксперимент")
 
     def body(self,master):
-        ttk.Label(master,text="Подготовьте плотное задание из dense_workspace.\n"
+        ttk.Label(master,text="Выберите исходные фото или готовое плотное задание.\n"
                   "Нужен одинаковый модифицированный CPU OpenMVS на всех ПК.\n"
                   "На узлах: START_SECOND_PC.bat --shard-openmvs-dir <путь>\n"
                   "Этот режим ещё не прошёл полную нативную приёмку.",
                   justify="left",wraplength=550).pack(anchor="w",pady=(0,8))
         self.job,self.engine = tk.StringVar(master),tk.StringVar(master)
-        for label,var in (("Папка подготовленного задания (job.json)",self.job),
+        self.source_mode = tk.StringVar(master,value="photos")
+        self.quality = tk.StringVar(master,value="fast")
+        source_row = ttk.Frame(master)
+        source_row.pack(fill="x")
+        ttk.Radiobutton(source_row,text="Исходные фотографии",variable=self.source_mode,value="photos").pack(side="left")
+        ttk.Radiobutton(source_row,text="Готовое задание",variable=self.source_mode,value="job").pack(side="left",padx=8)
+        ttk.Label(master,text="Качество для исходных фото:").pack(anchor="w")
+        ttk.Combobox(master,textvariable=self.quality,values=("fast","detail"),state="readonly",width=12).pack(anchor="w")
+        for label,var in (("Папка фотографий или задания (job.json)",self.job),
                           ("Отдельная папка модифицированного OpenMVS",self.engine)):
             ttk.Label(master,text=label).pack(anchor="w",pady=(4,0))
             row = ttk.Frame(master)
@@ -226,8 +234,13 @@ class DistributedSettingsDialog(simpledialog.Dialog):
     def validate(self):
         try:
             job,engine = self.job.get().strip(),self.engine.get().strip()
-            if not job or dense_job_report(Path(job)) is None:
+            source_mode = self.source_mode.get()
+            if not job or not Path(job).is_dir():
+                raise ValueError("Выберите папку исходных данных.")
+            if source_mode == "job" and dense_job_report(Path(job)) is None:
                 raise ValueError("Выберите папку с job.json и workspace.")
+            if source_mode not in ("photos","job") or self.quality.get() not in ("fast","detail"):
+                raise ValueError("Некорректный источник или качество.")
             if not engine or not Path(engine).is_dir():
                 raise ValueError("Выберите отдельную папку модифицированного OpenMVS.")
             threads,batch = int(self.local_threads.get()),int(self.batch.get())
@@ -236,7 +249,7 @@ class DistributedSettingsDialog(simpledialog.Dialog):
             codes = tuple(self.codes[i] for i in self.nodes.curselection())
             from distributed_depth import parse_pool
             parse_pool(json.dumps(codes))
-            self.settings = (job,engine,threads,batch,codes)
+            self.settings = (job,engine,threads,batch,codes,source_mode,self.quality.get())
         except (ValueError,OSError) as exc:
             messagebox.showerror("Настройки",str(exc),parent=self)
             return False
@@ -501,11 +514,12 @@ class ResearchMixin:
         settings = DistributedSettingsDialog(self.root,codes,self.threads.get()).result
         if settings is None:
             return
-        job,engine,threads,batch,selected = settings
+        job,engine,threads,batch,selected,source_mode,quality = settings
         out = self.research_destination('distributed-depth')
         if out is not None:
+            source_args = ['--images',job,'--quality',quality] if source_mode == 'photos' else ['--job',job]
             self.start_research('distributed-depth',out,
-                ['--job',job,'--output',out,'--openmvs-dir',engine,
+                [*source_args,'--output',out,'--openmvs-dir',engine,
                  '--threads',threads,'--batch-size',batch],shard_codes=selected)
 
     def start_research(self, operation, out, args, *, dense_action=None, node_code='',shard_codes=None):

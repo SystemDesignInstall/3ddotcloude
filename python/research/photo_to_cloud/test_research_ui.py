@@ -73,12 +73,26 @@ class ResearchUiTests(unittest.TestCase):
         ui.research_destination = Mock(return_value=Path('output'))
         ui.start_research = Mock()
         with patch('research_ui.DistributedSettingsDialog') as dialog:
-            dialog.return_value.result = ('job','patched',32,256,('private-code',))
+            dialog.return_value.result = ('job','patched',32,256,('private-code',),'job','fast')
             ui.start_distributed_depth()
             dialog.assert_called_once_with(ui.root,['private-code','other-code'],'32')
         ui.start_research.assert_called_once_with('distributed-depth',Path('output'),
             ['--job','job','--output',Path('output'),'--openmvs-dir','patched',
              '--threads',32,'--batch-size',256],shard_codes=('private-code',))
+
+    def test_distributed_photo_source_routes_to_preparation(self):
+        ui = ResearchMixin()
+        ui.process = None
+        ui.installing = ui.detecting_hardware = False
+        ui.root,ui.threads = Mock(),Mock()
+        ui.research_destination = Mock(return_value=Path('output'))
+        ui.start_research = Mock()
+        with patch('research_ui.DistributedSettingsDialog') as dialog:
+            dialog.return_value.result = ('photos','patched',16,128,('private-code',),'photos','detail')
+            ui.start_distributed_depth()
+        ui.start_research.assert_called_once_with('distributed-depth',Path('output'),
+            ['--images','photos','--quality','detail','--output',Path('output'),'--openmvs-dir','patched',
+             '--threads',16,'--batch-size',128],shard_codes=('private-code',))
 
     def test_distributed_result_requires_coordinator_report(self):
         with tempfile.TemporaryDirectory() as d:
