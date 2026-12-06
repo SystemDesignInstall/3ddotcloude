@@ -3,7 +3,6 @@ import io
 import json
 from pathlib import Path
 import select
-import shutil
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
@@ -15,7 +14,7 @@ from portable_dense import (canonical, read_job, load_manifest, workspace_files,
 
 SHARD_PATH = "/v1/initial-depth-shard"
 SHARD_HEALTH = SHARD_PATH + "/health"
-SHARD_CACHED_PATH = SHARD_PATH + "/cached"
+SHARD_CACHED = SHARD_PATH + "/cached"
 
 
 def capability(pairing):
@@ -29,9 +28,16 @@ def capability(pairing):
 
 def serve_health(handler):
     if handler.allowed(SHARD_HEALTH):
+        cache = handler.server.shard_cache
+        cached = None
+        if cache is not None and cache.current is not None:
+            try:
+                cached = read_job(cache.current)["job_id"]
+            except (OSError,ValueError):
+                cached = None
         data = canonical({"protocol":1,"enabled":handler.server.shard_engine is not None,
                           "engine_binaries":handler.server.shard_identity,"threads":handler.server.threads,
-                          "cached_job_id":handler.server.shard_cached_job})
+                          "cached_job_id":cached,"cache_limit_bytes":cache.limit if cache else 0})
         handler.begin_response(len(data))
         handler.wfile.write(data)
 
@@ -49,7 +55,6 @@ def submit_shard(job, plan_dir, index, output, pairing, check=lambda:None):
     health = capability(pairing)
     if health.get("enabled") is not True or health.get("engine_binaries") != plan["engine_binaries"]:
         raise NodeError("Shard engine disabled or incompatible")
-    cached = health.get("cached_job_id") == manifest["job_id"]
     client = NodeClient(pairing)
     with TemporaryDirectory(prefix=".shard-lan-",dir=dest.parent) as temp:
         root = Path(temp)
@@ -58,9 +63,11 @@ def submit_shard(job, plan_dir, index, output, pairing, check=lambda:None):
         assignment.write_bytes(canonical({"index":index}))
         entries = [("job.json",job/"job.json"),("plan.json",plan_dir/"plan.json"),
                    ("assignment.json",assignment)]
+        cached = health.get("cached_job_id") == manifest["job_id"]
         if not cached:
             entries.extend(("workspace/"+name,path) for name,path in workspace_files(job/"workspace"))
         archive_files(request,entries,check)
+        print(f"Shard upload: {request.stat().st_size} bytes; cached workspace={cached}",flush=True)
         done,cancelled = Event(),[]
         def watch():
             while not done.wait(.2):
@@ -74,7 +81,7 @@ def submit_shard(job, plan_dir, index, output, pairing, check=lambda:None):
         watcher.start()
         try:
             with response.open("xb") as stream:
-                client.request(SHARD_CACHED_PATH if cached else SHARD_PATH,request,stream,max_response=MAX_ARCHIVE,
+                client.request(SHARD_CACHED if cached else SHARD_PATH,request,stream,max_response=MAX_ARCHIVE,
                                request_timeout=REQUEST_TIMEOUT,max_upload=MAX_ARCHIVE)
         finally:
             done.set()
@@ -91,7 +98,7 @@ def submit_shard(job, plan_dir, index, output, pairing, check=lambda:None):
 
 
 def serve_shard(handler, *, cached=False):
-    if not handler.allowed(SHARD_CACHED_PATH if cached else SHARD_PATH):
+    if not handler.allowed(SHARD_CACHED if cached else SHARD_PATH):
         return
     if handler.server.shard_engine is None:
         handler.send_error(503)
@@ -103,11 +110,7 @@ def serve_shard(handler, *, cached=False):
     except ValueError:
         handler.send_error(413)
         return
-    cache = handler.server.shard_cache
-    if cached and (cache is None or handler.server.shard_cached_job is None):
-        handler.send_error(409,"Cache unavailable; retry after health check")
-        return
-    with TemporaryDirectory(prefix="spatial-shard-node-",dir=cache.name if cache else None) as temp:
+    with TemporaryDirectory(prefix="spatial-shard-node-") as temp:
         root = Path(temp)
         archive,job,result = root/"request.zip",root/"job",root/"result"
         cancel_file,done = root/"cancel",Event()
@@ -136,15 +139,9 @@ def serve_shard(handler, *, cached=False):
         started_response = False
         try:
             try:
-                unpack(archive,job,"shard-cached" if cached else "shard-job",check)
+                unpack(archive,job,"shard-cached-job" if cached else "shard-job",check)
                 archive.unlink()
                 manifest = read_job(job)
-                input_job = job
-                if cached:
-                    input_job = Path(cache.name)/"verified-job"
-                    if (manifest["job_id"] != handler.server.shard_cached_job
-                            or read_job(input_job) != manifest):
-                        raise ValueError("Cached job mismatch")
                 plan = load_manifest(job/"plan.json")
                 request = load_manifest(job/"assignment.json")
                 index = request.get("index")
@@ -159,20 +156,24 @@ def serve_shard(handler, *, cached=False):
                     handler.send_error(400)
                 return
             check()
-            run_shard(input_job,job,result,handler.server.shard_engine,index,handler.server.threads,cancel_file)
+            cache = handler.server.shard_cache
+            if cached:
+                inputs = cache.lookup(manifest) if cache else None
+                if inputs is None:
+                    handler.send_error(409,"Workspace cache miss; send again")
+                    return
+            else:
+                inputs = cache.remember(job,manifest,check) if cache else job
+            try:
+                run_shard(inputs,job,result,handler.server.shard_engine,index,handler.server.threads,cancel_file)
+            except Exception:
+                # A failed cached computation may indicate damaged local bytes.
+                # Invalidate rather than repeatedly advertising a bad entry.
+                if cache is not None and inputs == cache.current:
+                    cache.clear()
+                raise
             response = root/"response.zip"
             report = verify_shard(plan,result,index,check)
-            if cache is not None and not cached:
-                # Native run_shard verified all workspace hashes and camera IDs.
-                # Keep only one successful job; never retain failed uploads.
-                target = Path(cache.name)/"verified-job"
-                handler.server.shard_cached_job = None
-                if target.exists():
-                    shutil.rmtree(target)
-                (job/"plan.json").unlink()
-                (job/"assignment.json").unlink()
-                job.rename(target)
-                handler.server.shard_cached_job = manifest["job_id"]
             paths = [("shard.json",result/"shard.json")]
             paths.extend(("maps/"+name,result/"maps"/name) for name in report["maps"])
             archive_files(response,paths,check)

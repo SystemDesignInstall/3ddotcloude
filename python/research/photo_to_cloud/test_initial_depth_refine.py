@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from initial_depth_shards import make_plan, BARRIER_SCHEMA
-from initial_depth_refine import validate_barrier, validate_reuse, refine
+from initial_depth_refine import validate_barrier, validate_reuse, refine, native_reuse_log
 from portable_dense import verify_result
 from test_portable_dense import PortableDenseTests
 from test_depth_checkpoint import make_map
@@ -21,6 +21,19 @@ class RefineTests(unittest.TestCase):
                 log.write_bytes(text)
                 with self.assertRaises(ValueError):
                     validate_reuse(log,{1,3})
+
+    def test_native_log_requires_one_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"refinement.log").write_text("not native")
+            with self.assertRaises(ValueError):
+                native_reuse_log(root)
+            path = root/"DensifyPointCloud-first.log"
+            path.touch()
+            self.assertEqual(native_reuse_log(root),path)
+            (root/"DensifyPointCloud-other.log").touch()
+            with self.assertRaises(ValueError):
+                native_reuse_log(root)
 
     def test_mock_refine_and_reject_corruption(self):
         fixture = PortableDenseTests()
@@ -49,7 +62,8 @@ class RefineTests(unittest.TestCase):
         def fake_logged(args,cwd,log,cancel):
             self.assertEqual(args[args.index("--geometric-iters")+1],"2")
             self.assertNotIn("--spatial-reference-ids",args)
-            log.write_text("".join(f"Spatial cached initial depth-map: {i}\n" for i in sorted(ids)))
+            log.write_text("Console progress only\n")
+            (cwd/"DensifyPointCloud-test.log").write_text("".join(f"Spatial cached initial depth-map: {i}\n" for i in sorted(ids)))
             fixture.fake_run(args,cwd,cancel)
         with patch("initial_depth_shards.camera_ids",return_value=ids), \
              patch("initial_depth_shards.engine_identity",return_value=(fixture.engine,fixture.engine,engines)), \
