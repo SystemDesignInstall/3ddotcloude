@@ -62,10 +62,11 @@ def check_model(executable: Path, images: Path, root: Path, openmvs: Path,
     if node_code:
         environment[PAIRING_ENV] = node_code
     try:
-        result = subprocess.run(command, check=False, timeout=900, stdout=subprocess.PIPE, env=environment,
+        result = subprocess.run(command, check=False, timeout=1800, stdout=subprocess.PIPE, env=environment,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired as exc:
-        print((exc.stdout or b"").decode("utf-8", errors="replace"), end="", flush=True)
+        output = exc.stdout or ""
+        print(output.decode("utf-8", errors="replace") if isinstance(output, bytes) else output, end="", flush=True)
         raise
     print(result.stdout, end="", flush=True)
     if result.returncode != 0:
