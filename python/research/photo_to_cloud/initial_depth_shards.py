@@ -193,6 +193,54 @@ def run_shard(job, plan_dir, output, openmvs_dir, index, threads, cancel_file=No
     return report
 
 
+def verify_shard(plan, folder, index, check=lambda:None):
+    """Validate one published shard without allocating another copy of its maps."""
+    if type(index) is not int or not 0 <= index < len(plan["shards"]):
+        raise ValueError("Unknown shard index")
+    safe_directory(folder)
+    manifest = folder/"shard.json"
+    st = manifest.lstat()
+    if not stat.S_ISREG(st.st_mode) or getattr(st,"st_file_attributes",0) & 0x400:
+        raise ValueError("Invalid shard manifest file")
+    report = load_manifest(manifest)
+    expected = report.get("maps")
+    elapsed = report.get("elapsed_seconds")
+    if (not isinstance(expected,dict) or report != shard_record(plan,index,expected,elapsed)
+            or type(elapsed) not in (int,float) or not 0 <= elapsed < float("inf")):
+        raise ValueError("Shard belongs to another plan, assignment or engine")
+    folder_maps = folder/"maps"
+    safe_directory(folder_maps)
+    assigned = set(plan["shards"][index]["camera_ids"])
+    all_ids = set(plan["camera_ids"])
+    if len(expected) != len(assigned):
+        raise ValueError("Incomplete shard manifest")
+    seen, names, total = set(), set(), 0
+    for path in folder_maps.iterdir():
+        check()
+        if path.name not in expected or not NAME.fullmatch(path.name):
+            raise ValueError("Unexpected shard map")
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or getattr(st,"st_file_attributes",0) & 0x400:
+            raise ValueError("Invalid shard map file")
+        before = inspect_dmap(path)
+        checksum = sha_file(path,check)
+        after = inspect_dmap(path)
+        cid = before["camera_id"]
+        if (before != after or cid not in assigned or cid in seen
+                or not set(before["neighbor_ids"]) <= all_ids
+                or {**checksum,**after} != expected[path.name]):
+            raise ValueError("Shard checksum or metadata mismatch")
+        seen.add(cid)
+        names.add(path.name)
+        total += checksum["size"]
+        if total > MAX_BYTES:
+            raise ValueError("Shard exceeds size limit")
+    if seen != assigned or names != set(expected):
+        raise ValueError("Incomplete assigned camera set")
+    check()
+    return report
+
+
 def collect_shards(plan, sources, stage, check=lambda:None):
     """Barrier requires one verified result per assignment; never accepts a partial set."""
     if len(sources) != len(plan["shards"]):
