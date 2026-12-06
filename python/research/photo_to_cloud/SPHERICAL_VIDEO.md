@@ -1,0 +1,11 @@
+# Stitched ERP video preparation (research preview)
+
+Separate desktop command **Видео 360°…** or research worker operation erp-video. Requires explicitly operator-identified, already stitched full-sphere equirectangular video, 2:1 aspect ratio. Aspect ratio alone cannot prove projection. Raw INSV, stitching, lens calibration, stabilization, IMU, GPS, native spherical COLMAP reconstruction and virtual rig reconstruction are not implemented. Input may be exported via the camera vendor's stitching workflow; this module neither bundles nor calls the vendor SDK.
+
+Six square perspective views per sampled source frame, default 100-degree horizontal/vertical FOV and 640 pixels, interval 1 second; CLI supports 90–120 degrees and sizes 16–2048. Four horizontal directions plus up/down. Longitude wraps at the seam, latitude clamps at poles. All six share one virtual center; the manifest contains explicit ERP-from-camera rotations, zero translations, pinhole intrinsics, source frame index, approximate timestamp, JPEG hashes and source SHA-256. Nominal FPS timestamps are not PTS. Source files are unchanged. Output views/ and manifest.json. New output directory required, default max 200 groups (1200 JPEGs); CLI cap configurable to 1000 groups. On failure no completed manifest; partial views may remain. Sequential decode can mistake decoder errors for EOF; inspect coverage. Output view resolution does not guarantee independent optical detail.
+
+Do not import these views as independent photographs into ordinary reconstruction: no physical baseline exists within a group. GUI intentionally does not populate the photo input field. Next step: validated rig-aware SfM adapter, or native spherical backend, with common pose and fixed relative rotations, verified intrinsics and same-group match policy. No real Insta360 media or engineering accuracy tested.
+
+Example: python research_worker.py erp-video stitched.mp4 new_output --sample-seconds 1 --size 960 --fov 100
+
+Local Linux: five tests passed (axes/intrinsics, seam, synthetic 10-frame MJPG extraction yielding 2 groups and 12 JPEGs, format rejection, group limit); Windows frozen worker test added, CI pending. No new dependencies or protected core changes.

@@ -1,0 +1,9 @@
+# Bounded session graph refinement (SE3)
+
+Opt-in SciPy least-squares refinement of a connected, already-consistent SE3 graph. The anchor stays identity. Each nonanchor pose has bounded rotation-vector and translation corrections. Edge translation residuals are in anchor coordinates, divided by the declared translation tolerance; rotation residuals are divided by the declared angle tolerance in radians. All edges have equal weight; these are tolerance-normalized residuals, not covariances or survey errors. The solver minimizes their sum of squares. It is local nonlinear refinement, not GTSAM or guaranteed global optimization.
+
+The original graph must pass all closure tolerances before refinement. Graphs with scale differences are rejected when this option is enabled. Exact solutions and trees are left unchanged; unsuccessful optimization, excessive correction, or final edge-tolerance violation retain the original graph. The exporter repeats geometry overlap QC on the chosen final poses, rejecting the export if it fails. No independent geometric validation or guarantee of point-to-point accuracy improvement. Limit: 20 sessions for the optimizer, 8 in automatic pair discovery. No optimization of intrasection geometry, camera poses, scale, or uncertainty.
+
+GUI: automatic project -> optional "Уточнение графа". CLI: add --optimize to auto-sessions. Prepared session manifest: set top-level "optimize": true (all edges must be common-scale SE3). Default false. Reports record method, normalized squared residual before/after, status and evaluation count. Existing graph/provenance checks retained.
+
+Local Linux: 4 helper tests passed, including triangle residual reduction, fixed anchor, unchanged exact/tree graphs, and rejection of scale differences. Additional graph integration and frozen worker test in CI; verify CI before distributing a new package. No real scan acceptance.
