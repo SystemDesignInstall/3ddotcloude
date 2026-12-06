@@ -519,3 +519,17 @@ running-записи без адреса требуют ручного восс�
 «Остановить» отменяет выбранную операцию; «Журнал» открывает её лог рядом
 с папкой результата. Закрытие окна/приложения при активных задачах блокируется.
 Это обработка независимых заданий, не распределение одного облака по узлам.
+
+
+Экспериментальный контрольный этап OpenMVS 2.4 (CLI):
+SpatialPhotoCloud.exe --dense-job depth --job D:/job --output D:/depth --openmvs-dir D:/OpenMVS --threads 8
+SpatialPhotoCloud.exe --dense-job fuse --job D:/job --checkpoint D:/depth --output D:/fused --openmvs-dir D:/OpenMVS --threads 8
+Первый этап сохраняет все карты глубины после двух геометрических итераций.
+Второй пересоздаёт сцену из тех же камер, проверяет SHA-256 карт, идентификаторы
+камер, полноту, размеры и идентичность EXE движка, затем использует fusion-mode 0
+с geometric-iters 0. Нужен один полный бинарный COLMAP model в workspace/sparse.
+Если отсутствует хотя бы одна карта зарегистрированной камеры, этап отклоняется.
+Пока только ручной перенос полного набора; это не разделение камер между ПК.
+Совместимость DLL и численное равенство с монолитным расчётом ещё не доказаны.
+Исходники OpenMVS: v2.4.0 apps/DensifyPointCloud/DensifyPointCloud.cpp,
+libs/MVS/SceneDensify.cpp, libs/MVS/DepthMap.cpp, libs/MVS/Interface.h.

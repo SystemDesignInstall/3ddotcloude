@@ -287,6 +287,20 @@ if __name__ == "__main__":
                        check=True, timeout=900)
         subprocess.run([str(args.executable), "--dense-job", "verify", "--job", str(portable_job),
                         "--result", str(portable_result)], check=True, timeout=120)
+        checkpoint = args.output / "depth-checkpoint"
+        fused = args.output / "depth-fused"
+        common = ["--job",str(portable_job),"--openmvs-dir",str(args.openmvs),"--threads","4"]
+        subprocess.run([str(args.executable),"--dense-job","depth",*common,"--output",str(checkpoint)],
+                       check=True,timeout=900)
+        subprocess.run([str(args.executable),"--dense-job","fuse",*common,"--checkpoint",str(checkpoint),
+                        "--output",str(fused)],check=True,timeout=900)
+        subprocess.run([str(args.executable),"--dense-job","verify","--job",str(portable_job),
+                        "--result",str(fused)],check=True,timeout=120)
+        baseline = json.loads((portable_result/"result.json").read_text(encoding="utf-8"))
+        staged = json.loads((fused/"result.json").read_text(encoding="utf-8"))
+        if staged["depth_map_count"] < 3 or staged["point_count"] < 100:
+            raise RuntimeError("Staged dense reconstruction did not yield a usable test cloud")
+        print(f"Depth checkpoint: monolithic {baseline['point_count']} points, staged {staged['point_count']} points",flush=True)
         with running_node([str(args.executable)], lan_root, "dense-offload", dense_engine=args.openmvs) as (_, _, code):
             env = os.environ.copy()
             env[PAIRING_ENV] = code

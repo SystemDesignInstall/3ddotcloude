@@ -242,6 +242,15 @@ def main(argv=None):
     execute.add_argument("--openmvs-dir", type=Path, required=True)
     execute.add_argument("--threads", type=int, required=True)
     execute.add_argument("--cancel-file", type=Path)
+    for action in ("depth", "fuse"):
+        staged = actions.add_parser(action)
+        staged.add_argument("--job", type=Path, required=True)
+        staged.add_argument("--output", type=Path, required=True)
+        staged.add_argument("--openmvs-dir", type=Path, required=True)
+        staged.add_argument("--threads", type=int, required=True)
+        staged.add_argument("--cancel-file", type=Path)
+        if action == "fuse":
+            staged.add_argument("--checkpoint", type=Path, required=True)
     send = actions.add_parser("send")
     send.add_argument("--job", type=Path, required=True)
     send.add_argument("--output", type=Path, required=True)
@@ -257,6 +266,10 @@ def main(argv=None):
             report = create_job(args.workspace, args.output, args.quality, lambda: check_cancel(args.cancel_file))
         elif args.action == "run":
             report = execute_job(args.job, args.output, args.openmvs_dir, args.threads, args.cancel_file)
+        elif args.action in ("depth", "fuse"):
+            from depth_checkpoint import run_checkpoint
+            report = run_checkpoint(args.job, args.output, args.openmvs_dir, args.threads,
+                                    args.cancel_file, checkpoint=getattr(args,"checkpoint",None))
         elif args.action in ("send", "health"):
             from lan_features import Pairing
             from lan_dense import capability, submit
@@ -267,7 +280,7 @@ def main(argv=None):
                       submit(args.job, args.output, pairing, lambda: check_cancel(args.cancel_file)))
         else:
             report = verify_result(args.job, args.result)
-        print(json.dumps({k:v for k,v in report.items() if k != "files"}, ensure_ascii=False, indent=2), flush=True)
+        print(json.dumps({k:v for k,v in report.items() if k not in ("files", "maps", "camera_ids")}, ensure_ascii=False, indent=2), flush=True)
         return 0
     except ReconstructionCancelled:
         return 130
