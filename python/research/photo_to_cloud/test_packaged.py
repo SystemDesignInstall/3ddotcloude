@@ -287,6 +287,15 @@ if __name__ == "__main__":
                        check=True, timeout=900)
         subprocess.run([str(args.executable), "--dense-job", "verify", "--job", str(portable_job),
                         "--result", str(portable_result)], check=True, timeout=120)
+        with running_node([str(args.executable)], lan_root, "dense-offload", dense_engine=args.openmvs) as (_, _, code):
+            env = os.environ.copy()
+            env[PAIRING_ENV] = code
+            subprocess.run([str(args.executable), "--dense-job", "health"], env=env, check=True, timeout=30)
+            lan_result = args.output / "portable-lan-result"
+            subprocess.run([str(args.executable), "--dense-job", "send", "--job", str(portable_job),
+                            "--output", str(lan_result)], env=env, check=True, timeout=900)
+            subprocess.run([str(args.executable), "--dense-job", "verify", "--job", str(portable_job),
+                            "--result", str(lan_result)], check=True, timeout=120)
         check_textured_glb(args.executable, args.output, args.openmvs)
         check_opencl_no_gpu(args.executable, args.images, args.output, args.colmap_cl)
         check_cr2(args.executable, args.cr2_sample, args.output)

@@ -237,6 +237,11 @@ def main(argv=None):
     execute.add_argument("--openmvs-dir", type=Path, required=True)
     execute.add_argument("--threads", type=int, required=True)
     execute.add_argument("--cancel-file", type=Path)
+    send = actions.add_parser("send")
+    send.add_argument("--job", type=Path, required=True)
+    send.add_argument("--output", type=Path, required=True)
+    send.add_argument("--cancel-file", type=Path)
+    health = actions.add_parser("health")
     verify = actions.add_parser("verify")
     verify.add_argument("--job", type=Path, required=True)
     verify.add_argument("--result", type=Path, required=True)
@@ -246,6 +251,14 @@ def main(argv=None):
             report = create_job(args.workspace, args.output, args.quality)
         elif args.action == "run":
             report = execute_job(args.job, args.output, args.openmvs_dir, args.threads, args.cancel_file)
+        elif args.action in ("send", "health"):
+            from lan_features import Pairing
+            from lan_dense import capability, submit
+            pairing = Pairing.from_environment()
+            if pairing is None:
+                raise ValueError("Set SPATIAL_PHOTO_NODE to the pairing code")
+            report = (capability(pairing) if args.action == "health" else
+                      submit(args.job, args.output, pairing, lambda: check_cancel(args.cancel_file)))
         else:
             report = verify_result(args.job, args.result)
         print(json.dumps({k:v for k,v in report.items() if k != "files"}, ensure_ascii=False, indent=2), flush=True)

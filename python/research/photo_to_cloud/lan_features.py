@@ -207,7 +207,8 @@ class NodeClient:
         if self.stopped.is_set():
             raise NodeError("Обмен со вторым ПК остановлен.")
 
-    def request(self, path: str, upload: Path | None, result) -> None:
+    def request(self, path: str, upload: Path | None, result, *, max_response=None,
+                request_timeout=90, max_upload=MAX_UPLOAD_BYTES) -> None:
         self.check()
         # The printed pairing code pins the node's generated certificate.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -229,16 +230,20 @@ class NodeClient:
                 if upload is None:
                     connection.request("GET", path, headers=headers)
                 else:
-                    headers["Content-Length"] = str(upload.stat().st_size)
+                    size = upload.stat().st_size
+                    if not 0 < size <= max_upload:
+                        raise NodeError("Размер пакета превышает лимит.")
+                    headers["Content-Length"] = str(size)
                     # Each request is bounded; a stalled batch is recalculated locally.
-                    transport.settimeout(90)
+                    transport.settimeout(request_timeout)
                     with upload.open("rb") as body:
                         connection.request("POST", path, body=body, headers=headers)
                 with connection.getresponse() as response:
                     if response.status != 200:
                         raise NodeError(f"Второй ПК отклонил запрос (HTTP {response.status}).")
                     length = int(response.getheader("Content-Length", "-1"))
-                    if not 0 <= length <= (MAX_RESULT if upload is not None else 64):
+                    limit = max_response if max_response is not None else (MAX_RESULT if upload is not None else 64)
+                    if not 0 <= length <= limit:
                         raise NodeError("Неверный размер ответа второго ПК.")
                     copy_bytes(response, result, length, self.check)
             finally:
@@ -429,11 +434,13 @@ def extract_distributed(pycolmap, database: Path, images: Path, names: list[str]
 class NodeServer(HTTPServer):
     allow_reuse_address = True
 
-    def __init__(self, address, context: ssl.SSLContext, token: str, threads: int, pycolmap) -> None:
+    def __init__(self, address, context: ssl.SSLContext, token: str, threads: int, pycolmap,
+                 dense_engine=None) -> None:
         self.context = context
         self.authorization = f"Bearer {token}"
         self.threads = threads
         self.pycolmap = pycolmap
+        self.dense_engine = dense_engine
         super().__init__(address, NodeHandler)
 
     def get_request(self):
@@ -467,12 +474,25 @@ class NodeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
+        from lan_dense import DENSE_HEALTH
+        if self.path == DENSE_HEALTH:
+            if self.allowed(DENSE_HEALTH):
+                import json
+                data = json.dumps({"protocol": 1, "enabled": self.server.dense_engine is not None,
+                                   "threads": self.server.threads}).encode("ascii")
+                self.begin_response(len(data))
+                self.wfile.write(data)
+            return
         if self.allowed(HEALTH_PATH):
             data = str(self.server.threads).encode("ascii")
             self.begin_response(len(data))
             self.wfile.write(data)
 
     def do_POST(self) -> None:
+        from lan_dense import DENSE_PATH, serve
+        if self.path == DENSE_PATH:
+            serve(self)
+            return
         if not self.allowed(FEATURE_PATH):
             return
         try:
@@ -565,15 +585,22 @@ def main() -> int:
     parser.add_argument("--host", default="0.0.0.0", help="IPv4-адрес интерфейса узла")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--threads", type=int, default=recommended_threads())
+    parser.add_argument("--dense-openmvs-dir", type=Path, help="Явно разрешить плотные задания с этим OpenMVS")
     args = parser.parse_args()
     if not 1 <= args.threads <= 64 or not 0 <= args.port <= 65535:
         parser.error("Потоки должны быть в диапазоне 1–64, порт в диапазоне 0–65535.")
     try:
         pycolmap = load_pycolmap()
+        dense_engine = None
+        if args.dense_openmvs_dir is not None:
+            from reconstruct import executable
+            dense_engine = args.dense_openmvs_dir.resolve()
+            for name in ("InterfaceCOLMAP", "DensifyPointCloud"):
+                executable(dense_engine, name)
         with TemporaryDirectory(prefix="spatial-photo-tls-") as directory:
             context, fingerprint = node_context(Path(directory))
         token = secrets.token_hex(16)
-        with NodeServer((args.host, args.port), context, token, args.threads, pycolmap) as server:
+        with NodeServer((args.host, args.port), context, token, args.threads, pycolmap, dense_engine) as server:
             port = server.server_port
             addresses = {server.server_address[0]}
             if addresses == {"0.0.0.0"}:
@@ -593,7 +620,7 @@ def main() -> int:
             server.serve_forever()
     except KeyboardInterrupt:
         return 0
-    except (OSError, ImportError, NodeError) as exc:
+    except (OSError, ImportError, NodeError, RuntimeError) as exc:
         print(f"Ошибка запуска узла: {exc}", file=sys.stderr, flush=True)
         return 1
     return 0

@@ -79,9 +79,10 @@ def feature_rows(database: Path) -> list:
 
 
 @contextmanager
-def running_node(command: list[str], root: Path, label: str):
+def running_node(command: list[str], root: Path, label: str, *, dense_engine=None):
     with (root / f"{label}-node.log").open("wb") as log, subprocess.Popen(
-        command + ["--lan-node", "--host", "127.0.0.1", "--port", "0", "--threads", "2"],
+        command + ["--lan-node", "--host", "127.0.0.1", "--port", "0", "--threads", "2"]
+        + (["--dense-openmvs-dir", str(dense_engine)] if dense_engine is not None else []),
         stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8", errors="replace",
     ) as node:
         lines: Queue = Queue()
