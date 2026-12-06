@@ -230,7 +230,8 @@ class App(ResearchMixin):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
         self.queue_button = job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue)
         self.queue_button.pack(anchor="w", pady=4)
-        job_button(clouds, "Распределённый расчёт одного проекта…", self.coordinate_dense_project).pack(anchor="w", pady=4)
+        self.distributed_button = job_button(clouds, "Распределённое плотное облако (эксперимент)…", self.start_distributed_depth)
+        self.distributed_button.pack(anchor="w", pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
                   wraplength=650).pack(anchor="w", pady=(8, 0))
 

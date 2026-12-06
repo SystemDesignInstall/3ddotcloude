@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from research_ui import ResearchMixin, shard_coordinate_command
+from research_ui import ResearchMixin, shard_command
 
 
 class DistributedUiTests(unittest.TestCase):
@@ -23,16 +23,12 @@ class DistributedUiTests(unittest.TestCase):
     def test_dialog_routes_secrets_outside_arguments(self):
         ui = self.make_ui()
         code = '127.0.0.1:8462/'+'a'*64+'.'+'b'*32
-        with patch('research_ui.messagebox.askyesno',return_value=True), \
-             patch('research_ui.filedialog.askdirectory',side_effect=['job','engine']), \
-             patch('research_ui.dense_job_report',return_value={'job_id':'j'}), \
-             patch('research_ui.simpledialog.askinteger',side_effect=[1,128]), \
-             patch('research_ui.simpledialog.askstring',return_value=code) as ask:
-            ui.coordinate_dense_project()
-        self.assertEqual(ask.call_args.kwargs['show'],'*')
+        with patch('research_ui.DistributedSettingsDialog') as dialog:
+            dialog.return_value.result = ('job','engine',16,128,(code,))
+            ui.start_distributed_depth()
         args,kw = ui.start_research.call_args
         self.assertEqual(args[0],'distributed-depth')
-        self.assertEqual(json.loads(kw['shard_pool']),[code])
+        self.assertEqual(kw['shard_codes'],(code,))
         self.assertNotIn(code,str(args))
         self.assertIn(128,args[2])
 
@@ -48,12 +44,12 @@ class DistributedUiTests(unittest.TestCase):
             ui.cancel_requested = False
             ui.preview_button,ui.status = Mock(),Mock()
             (ui.result_dir/'dense.ply').touch()
-            summary = {'schema':'spatial.photo.distributed-depth-coordinator.v1','job_id':'j','point_count':123}
+            summary = {'schema':'spatial.photo.distributed-depth-coordinator.v1','job_id':'j','point_count':123,'plan_id':'p','experimental':True,'shard_count':1}
             (ui.result_dir/'coordinator.json').write_text(json.dumps(summary))
             with patch('research_ui.dense_job_report',return_value={'job_id':'j','point_count':123}):
                 ui.finish_research('research-distributed-depth',0)
             ui.preview_button.configure.assert_called_with(state='normal')
-            with patch('research_ui.dense_job_report',return_value={'job_id':'other','point_count':123}):
+            with patch('research_ui.dense_job_report',return_value={'job_id':'other','point_count':123,'plan_id':'p'}), patch('research_ui.messagebox.showerror'):
                 ui.finish_research('research-distributed-depth',0)
             ui.preview_button.configure.assert_called_with(state='disabled')
 

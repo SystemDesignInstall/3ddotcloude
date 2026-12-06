@@ -24,6 +24,34 @@ def dense_job_command(operation, args, cancel_file):
     return prefix + [operation, *map(str, args), '--cancel-file', str(cancel_file)]
 
 
+def shard_command(args,cancel_file):
+    prefix = ([sys.executable,'--initial-depth-shard'] if getattr(sys,'frozen',False)
+              else [sys.executable,'-u',str(Path(__file__).with_name('initial_depth_shards.py'))])
+    return prefix + ['coordinate',*map(str,args),'--cancel-file',str(cancel_file)]
+
+
+def distributed_report(directory):
+    report = dense_job_report(directory,result=True)
+    if report is None:
+        return None
+    try:
+        path = directory/'coordinator.json'
+        if path.stat().st_size>64*1024**2:
+            return None
+        summary = json.loads(path.read_text(encoding='utf-8'))
+        if (summary.get('schema')!='spatial.photo.distributed-depth-coordinator.v1'
+                or summary.get('experimental') is not True
+                or summary.get('job_id')!=report['job_id']
+                or not isinstance(report.get('plan_id'),str)
+                or summary.get('plan_id')!=report['plan_id']
+                or summary.get('point_count')!=report['point_count']
+                or type(summary.get('shard_count')) is not int or summary['shard_count']<1):
+            return None
+        return summary
+    except (OSError,ValueError,AttributeError):
+        return None
+
+
 def dense_job_report(directory, *, result=False):
     if directory is None:
         return None
@@ -104,61 +132,135 @@ class ControlPairsDialog(simpledialog.Dialog):
         self.result = self.pairs
 
 
-def shard_coordinate_command(args, cancel_file):
-    prefix = ([sys.executable, '--initial-depth-shard'] if getattr(sys, 'frozen', False)
-              else [sys.executable, '-u', str(Path(__file__).with_name('initial_depth_shards.py'))])
-    return prefix + ['coordinate', *map(str,args), '--cancel-file', str(cancel_file)]
+class DistributedSettingsDialog(simpledialog.Dialog):
+    """Session-only configuration, never show pairing secrets in the node list."""
+    def __init__(self,parent,codes,threads):
+        self.codes = []
+        self.default_threads = threads
+        from lan_features import Pairing
+        seen = set()
+        for code in codes:
+            if not code:
+                continue
+            try:
+                pairing = Pairing.parse(code)
+            except Exception:
+                continue
+            endpoint = (pairing.host,pairing.port)
+            if endpoint not in seen:
+                self.codes.append(code)
+                seen.add(endpoint)
+        super().__init__(parent,title="Распределённое плотное облако · эксперимент")
+
+    def body(self,master):
+        ttk.Label(master,text="Подготовьте плотное задание из dense_workspace.\n"
+                  "Нужен одинаковый модифицированный CPU OpenMVS на всех ПК.\n"
+                  "На узлах: START_SECOND_PC.bat --shard-openmvs-dir <путь>\n"
+                  "Этот режим ещё не прошёл полную нативную приёмку.",
+                  justify="left",wraplength=550).pack(anchor="w",pady=(0,8))
+        self.job,self.engine = tk.StringVar(master),tk.StringVar(master)
+        for label,var in (("Папка подготовленного задания (job.json)",self.job),
+                          ("Отдельная папка модифицированного OpenMVS",self.engine)):
+            ttk.Label(master,text=label).pack(anchor="w",pady=(4,0))
+            row = ttk.Frame(master)
+            row.pack(fill="x")
+            ttk.Entry(row,textvariable=var,width=53).pack(side="left",fill="x",expand=True)
+            def browse(variable=var):
+                path = filedialog.askdirectory(parent=self)
+                if path:
+                    variable.set(path)
+            ttk.Button(row,text="Выбрать…",command=browse).pack(side="left",padx=4)
+        ttk.Label(master,text="Удалённые узлы (выберите 1–7):").pack(anchor="w",pady=(8,0))
+        self.nodes = tk.Listbox(master,selectmode="multiple",height=6,exportselection=False)
+        self.nodes.pack(fill="both",expand=True)
+        self.refresh_nodes(set(range(min(7,len(self.codes)))))
+        row = ttk.Frame(master)
+        row.pack(fill="x",pady=4)
+        ttk.Button(row,text="Добавить код…",command=self.add_node).pack(side="left")
+        ttk.Button(row,text="Удалить выбранные",command=self.remove_nodes).pack(side="left",padx=5)
+        row = ttk.Frame(master)
+        row.pack(fill="x",pady=4)
+        self.local_threads = tk.StringVar(master,value=str(self.default_threads))
+        self.batch = tk.StringVar(master,value="256")
+        ttk.Label(row,text="Потоки основного ПК").pack(side="left")
+        ttk.Spinbox(row,from_=1,to=64,width=5,textvariable=self.local_threads).pack(side="left",padx=4)
+        ttk.Label(row,text="Камер в пакете").pack(side="left",padx=(8,0))
+        ttk.Spinbox(row,from_=1,to=1024,width=6,textvariable=self.batch).pack(side="left",padx=4)
+        return self.nodes
+
+    def refresh_nodes(self,selected):
+        from lan_features import Pairing
+        self.nodes.delete(0,"end")
+        for i,code in enumerate(self.codes):
+            p = Pairing.parse(code)
+            self.nodes.insert("end",f"{p.host}:{p.port}")
+            if i in selected:
+                self.nodes.selection_set(i)
+
+    def add_node(self):
+        from lan_features import Pairing
+        code = simpledialog.askstring("Вычислительный узел","Вставьте код подключения:",show="*",parent=self)
+        if not code or not code.strip():
+            return
+        try:
+            pairing = Pairing.parse(code)
+            selected = set(self.nodes.curselection())
+            for i,old in enumerate(self.codes):
+                p = Pairing.parse(old)
+                if (p.host,p.port)==(pairing.host,pairing.port):
+                    self.codes[i] = code.strip()
+                    self.refresh_nodes(selected|{i})
+                    return
+            if len(self.codes)>=8:
+                raise ValueError("Не более восьми сохранённых адресов; выберите до семи.")
+            self.codes.append(code.strip())
+            self.refresh_nodes(selected|{len(self.codes)-1})
+        except Exception:
+            messagebox.showerror("Узел","Некорректный код или превышен лимит адресов.",parent=self)
+
+    def remove_nodes(self):
+        selected = set(self.nodes.curselection())
+        self.codes = [code for i,code in enumerate(self.codes) if i not in selected]
+        self.refresh_nodes(set())
+
+    def validate(self):
+        try:
+            job,engine = self.job.get().strip(),self.engine.get().strip()
+            if not job or dense_job_report(Path(job)) is None:
+                raise ValueError("Выберите папку с job.json и workspace.")
+            if not engine or not Path(engine).is_dir():
+                raise ValueError("Выберите отдельную папку модифицированного OpenMVS.")
+            threads,batch = int(self.local_threads.get()),int(self.batch.get())
+            if not 1<=threads<=64 or not 1<=batch<=1024:
+                raise ValueError("Потоки: 1–64; размер пакета: 1–1024.")
+            codes = tuple(self.codes[i] for i in self.nodes.curselection())
+            from distributed_depth import parse_pool
+            parse_pool(json.dumps(codes))
+            self.settings = (job,engine,threads,batch,codes)
+        except (ValueError,OSError) as exc:
+            messagebox.showerror("Настройки",str(exc),parent=self)
+            return False
+        return True
+
+    def apply(self):
+        self.result = self.settings
 
 
 class ResearchMixin:
-    def coordinate_dense_project(self):
+    def start_distributed_depth(self):
         if self.research_busy() or self.dense_queue_running():
             return
-        if not messagebox.askyesno('Распределённая реконструкция — эксперимент',
-                'Требуется одинаковая модифицированная сборка CPU OpenMVS на всех ПК. '
-                'На удалённых узлах явно включите --shard-openmvs-dir. '
-                'При отказе узла этот режим отменяет весь расчёт; автоматического возобновления нет. '
-                'Продолжить?', parent=self.root):
+        # The stock OpenMVS path is intentionally not reused or overwritten.
+        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
+        settings = DistributedSettingsDialog(self.root,codes,self.threads.get()).result
+        if settings is None:
             return
-        source = filedialog.askdirectory(title='Подготовленное плотное задание (job.json)', parent=self.root)
-        if not source:
-            return
-        if dense_job_report(Path(source)) is None:
-            messagebox.showerror('Задание не найдено','Сначала подготовьте плотное задание.',parent=self.root)
-            return
-        engine = filedialog.askdirectory(title='Отдельная папка модифицированного CPU OpenMVS',parent=self.root)
-        if not engine:
-            return
-        count = simpledialog.askinteger('Вычислительные узлы','Число удалённых ПК (без основного)',
-            initialvalue=1,minvalue=1,maxvalue=7,parent=self.root)
-        if count is None:
-            return
-        codes = []
-        for i in range(count):
-            code = simpledialog.askstring('Вычислительные узлы',f'Код подключения ПК {i+1}',
-                                          parent=self.root,show='*')
-            if not code:
-                return
-            codes.append(code.strip())
-        from distributed_depth import parse_pool
-        try:
-            pool = json.dumps(codes)
-            parse_pool(pool)
-            threads = int(self.threads.get())
-            if not 1 <= threads <= 64:
-                raise ValueError('Укажите 1–64 потока CPU')
-        except (ValueError,TypeError):
-            messagebox.showerror('Настройки','Проверьте уникальные коды узлов и число потоков CPU.',parent=self.root)
-            return
-        batch = simpledialog.askinteger('Пакеты камер','Максимум опорных камер в пакете',
-            initialvalue=256,minvalue=1,maxvalue=1024,parent=self.root)
-        if batch is None:
-            return
+        job,engine,threads,batch,selected = settings
         out = self.research_destination('distributed-depth')
         if out is not None:
             self.start_research('distributed-depth',out,
-                ['--job',source,'--output',out,'--openmvs-dir',engine,'--threads',threads,
-                 '--batch-size',batch],shard_pool=pool)
+                ['--job',job,'--output',out,'--openmvs-dir',engine,
+                 '--threads',threads,'--batch-size',batch],shard_codes=selected)
 
     def research_busy(self):
         return self.process or self.installing or self.detecting_hardware
@@ -564,19 +666,19 @@ class ResearchMixin:
             self.start_research('dense-send', out, ['--job', source, '--output', out],
                                 dense_action='send', node_code=self.node_code)
 
-    def start_research(self, operation, out, args, *, dense_action=None, node_code='', shard_pool=None):
-        if self.research_busy():
+    def start_research(self, operation, out, args, *, dense_action=None, node_code='', shard_codes=None):
+        if self.research_busy() or self.dense_queue_running():
             return
         cancel_dir = tempfile.TemporaryDirectory(prefix='spatial-research-cancel-')
         cancel_file = Path(cancel_dir.name)/'cancel'
         environment = {**os.environ, 'PYTHONUTF8':'1', 'PYTHONUNBUFFERED':'1'}
         environment.pop('SPATIAL_PHOTO_NODE', None)
         environment.pop('SPATIAL_PHOTO_SHARD_NODES', None)
-        if shard_pool is not None:
-            environment['SPATIAL_PHOTO_SHARD_NODES'] = shard_pool
+        if shard_codes is not None:
+            environment['SPATIAL_PHOTO_SHARD_NODES'] = json.dumps(shard_codes)
         if node_code:
             environment['SPATIAL_PHOTO_NODE'] = node_code
-        command = (shard_coordinate_command(args,cancel_file) if operation == 'distributed-depth'
+        command = (shard_command(args,cancel_file) if operation == 'distributed-depth'
                    else dense_job_command(dense_action, args, cancel_file) if dense_action
                    else research_command(operation, [*args, '--cancel-file', cancel_file]
                                          if operation in ('hip-replay', 'optimize-glb', 'export-copc', 'clean-statistical') else args))
@@ -597,7 +699,7 @@ class ResearchMixin:
                        self.texture_button, self.install_button, self.install_cl_button, self.auto_button):
             button.configure(state='disabled')
         self.cancel_button.configure(state='normal')
-        self.status.set('COLMAP: плотный расчёт, HIP запрошен…' if operation == 'hip-replay' else
+        self.status.set('Проверка узлов распределённой реконструкции…' if shard_codes is not None else 'COLMAP: плотный расчёт, HIP запрошен…' if operation == 'hip-replay' else
             {'create':'Подготовка плотного задания…', 'send':'Подключение и отправка на второй ПК…'}.get(dense_action, 'Экспериментальная обработка на CPU…'))
         self.append_log(f'\nРезультат: {out}\n')
         self.progress.start(15)
@@ -610,26 +712,15 @@ class ResearchMixin:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')
             return
-        if code == 0 and task == 'research-distributed-depth':
-            try:
-                path = self.result_dir/'coordinator.json'
-                if path.stat().st_size > 64*1024**2:
-                    raise ValueError('report too large')
-                report = json.loads(path.read_text(encoding='utf-8'))
-                dense = dense_job_report(self.result_dir,result=True)
-                if (report.get('schema') != 'spatial.photo.distributed-depth-coordinator.v1'
-                        or dense is None or report.get('job_id') != dense.get('job_id')
-                        or report.get('point_count') != dense.get('point_count')
-                        or not (self.result_dir/'dense.ply').is_file()):
-                    raise ValueError('invalid result')
-                self.preview_button.configure(state='normal')
-                self.status.set(f"Распределённый расчёт: {dense['point_count']} точек. "
-                                'Проверьте геометрию; метрическая точность не подтверждена.')
-                return
-            except (OSError,ValueError,AttributeError,KeyError):
-                self.preview_button.configure(state='disabled')
-                self.status.set('Не удалось подтвердить результат распределённого расчёта.')
-                return
+        if task == 'research-distributed-depth':
+            report = distributed_report(self.result_dir) if code == 0 else None
+            self.preview_button.configure(state='normal' if report else 'disabled')
+            if report:
+                self.status.set(f"Распределённое облако: {report['point_count']} точек, {report['shard_count']} пакетов. Эксперимент.")
+            else:
+                self.status.set('Распределённый расчёт не завершён — смотрите журнал')
+                messagebox.showerror('Распределённый расчёт','Нет подтверждённого результата. Проверьте журнал.',parent=self.root)
+            return
         if code == 0 and task == 'research-dense-create':
             if dense_job_report(self.result_dir) is not None:
                 self.preview_button.configure(state='disabled')

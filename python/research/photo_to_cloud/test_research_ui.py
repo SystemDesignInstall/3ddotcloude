@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from research_ui import ResearchMixin, android_cloud, dense_job_command, research_cloud, research_command
+from research_ui import ResearchMixin, android_cloud, dense_job_command, research_cloud, research_command, shard_command, distributed_report
 
 
 class ResearchUiTests(unittest.TestCase):
@@ -146,6 +146,56 @@ class ResearchUiTests(unittest.TestCase):
             ui.cancel_requested = True
             ui.finish_research('research-hip-replay', 130)
             ui.preview_button.configure.assert_called_with(state='disabled')
+
+    def test_distributed_dialog_routes_and_command(self):
+        with patch('research_ui.sys.executable','program.exe'), patch('research_ui.sys.frozen',True,create=True):
+            self.assertEqual(shard_command(['--job','a b'],'cancel'),
+                             ['program.exe','--initial-depth-shard','coordinate','--job','a b','--cancel-file','cancel'])
+        ui = ResearchMixin()
+        ui.process = None
+        ui.installing = ui.detecting_hardware = False
+        ui.root = Mock()
+        ui.threads = Mock()
+        ui.threads.get.return_value = '32'
+        ui.node_code = 'private-code'
+        ui.dense_node_codes = ['other-code']
+        ui.research_destination = Mock(return_value=Path('output'))
+        ui.start_research = Mock()
+        with patch('research_ui.DistributedSettingsDialog') as dialog:
+            dialog.return_value.result = ('job','patched',32,256,('private-code',))
+            ui.start_distributed_depth()
+            dialog.assert_called_once_with(ui.root,['private-code','other-code'],'32')
+        ui.start_research.assert_called_once_with('distributed-depth',Path('output'),
+            ['--job','job','--output',Path('output'),'--openmvs-dir','patched',
+             '--threads',32,'--batch-size',256],shard_codes=('private-code',))
+
+
+    def test_distributed_result_requires_coordinator_report(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'dense.ply').touch()
+            (root/'result.json').write_text(json.dumps({
+                'schema':'spatial.photo.portable-dense.v1.result','job_id':'x',
+                'point_count':123,'plan_id':'p'}))
+            self.assertIsNone(distributed_report(root))
+            summary = {'schema':'spatial.photo.distributed-depth-coordinator.v1',
+                       'experimental':True,'job_id':'x','plan_id':'p',
+                       'point_count':123,'shard_count':2}
+            (root/'coordinator.json').write_text(json.dumps(summary))
+            self.assertEqual(distributed_report(root),summary)
+            ui = ResearchMixin()
+            ui.result_dir = root
+            ui.cancel_requested = False
+            ui.preview_button,ui.status,ui.root = Mock(),Mock(),Mock()
+            ui.finish_research('research-distributed-depth',0)
+            ui.preview_button.configure.assert_called_with(state='normal')
+            self.assertIn('123',ui.status.set.call_args.args[0])
+            summary['job_id']='another'
+            (root/'coordinator.json').write_text(json.dumps(summary))
+            with patch('research_ui.messagebox.showerror'):
+                ui.finish_research('research-distributed-depth',0)
+            ui.preview_button.configure.assert_called_with(state='disabled')
+
 
     def test_busy_commands_do_not_open_dialogs(self):
         ui = ResearchMixin()
