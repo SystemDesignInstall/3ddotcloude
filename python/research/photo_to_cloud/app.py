@@ -101,6 +101,7 @@ class App(ResearchMixin):
         self.close_after_cancel = False
         self.result_dir: Path | None = None
         self.dense_queue_active = None
+        self.dense_queue_dialog = None
         self.viewer_hosts = []
         self.detecting_hardware = False
         self.opening_capture = False

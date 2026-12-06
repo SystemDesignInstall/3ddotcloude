@@ -288,7 +288,11 @@ class ResearchMixin:
     def open_dense_queue(self):
         from dense_queue_ui import DenseQueueDialog
         try:
-            DenseQueueDialog(self)
+            dialog = getattr(self, 'dense_queue_dialog', None)
+            if dialog is not None and dialog.winfo_exists():
+                dialog.lift()
+                return
+            self.dense_queue_dialog = DenseQueueDialog(self)
         except Exception as error:
             messagebox.showerror('Очередь', str(error), parent=self.root)
 
@@ -304,7 +308,11 @@ class ResearchMixin:
         try:
             store.finish(key, attempt, status, None if status == 'succeeded' else 'See worker log')
         except Exception as error:
+            status = 'failed'
             self.append_log(f'Не удалось обновить очередь: {error}\n')
+        dialog = getattr(self, 'dense_queue_dialog', None)
+        if dialog is not None and dialog.winfo_exists():
+            dialog.on_finished(status)
 
     def prepare_dense_job(self):
         if self.research_busy():
