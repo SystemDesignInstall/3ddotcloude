@@ -58,22 +58,23 @@ def unpack(archive_path, destination, kind, check=lambda: None):
     with ZipFile(archive_path) as archive:
         entries = archive.infolist()
         names = {entry.filename for entry in entries}
-        if len(entries) > MAX_FILES + (3 if kind == 'shard-request' else 1) or len({n.casefold() for n in names}) != len(entries):
+        if len(entries) > MAX_FILES + 3 or len({n.casefold() for n in names}) != len(entries):
             raise ValueError("Too many or duplicate archive entries")
         if kind == "job":
             if "job.json" not in names or any(
                 n != "job.json" and not n.startswith(("workspace/images/", "workspace/sparse/"))
                 for n in names):
                 raise ValueError("Unexpected job files")
-        elif kind == "shard-request":
-            fixed = {"job.json", "plan.json", "assignment.json"}
-            if not fixed <= names or any(n not in fixed and not n.startswith(
-                    ("workspace/images/", "workspace/sparse/")) for n in names):
-                raise ValueError("Unexpected shard request files")
+        elif kind == "shard-job":
+            required = {"job.json","plan.json","assignment.json"}
+            if not required <= names or any(n not in required and
+                    not n.startswith(("workspace/images/","workspace/sparse/")) for n in names):
+                raise ValueError("Unexpected shard job files")
         elif kind == "shard-result":
-            from depth_checkpoint import NAME
-            if "shard.json" not in names or any(n != "shard.json" and
-                    (not n.startswith("maps/") or not NAME.fullmatch(n[5:])) for n in names):
+            import re
+            if "shard.json" not in names or not 2 <= len(names) <= 1025 or any(
+                    n != "shard.json" and not re.fullmatch(r"maps/depth[0-9]{4,10}\.dmap",n)
+                    for n in names):
                 raise ValueError("Unexpected shard result files")
         elif kind != "result" or names != {"result.json", "dense.ply"}:
             raise ValueError("Unexpected result files")

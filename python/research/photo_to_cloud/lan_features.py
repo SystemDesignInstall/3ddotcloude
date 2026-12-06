@@ -435,13 +435,14 @@ class NodeServer(HTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address, context: ssl.SSLContext, token: str, threads: int, pycolmap,
-                 dense_engine=None, shard_engine=None) -> None:
+                 dense_engine=None, shard_engine=None, shard_identity=None) -> None:
         self.context = context
         self.authorization = f"Bearer {token}"
         self.threads = threads
         self.pycolmap = pycolmap
         self.dense_engine = dense_engine
         self.shard_engine = shard_engine
+        self.shard_identity = shard_identity
         super().__init__(address, NodeHandler)
 
     def get_request(self):
@@ -475,11 +476,11 @@ class NodeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        from lan_dense import DENSE_HEALTH
         from lan_shards import SHARD_HEALTH, serve_health
         if self.path == SHARD_HEALTH:
             serve_health(self)
             return
+        from lan_dense import DENSE_HEALTH
         if self.path == DENSE_HEALTH:
             if self.allowed(DENSE_HEALTH):
                 import json
@@ -494,11 +495,11 @@ class NodeHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_POST(self) -> None:
-        from lan_dense import DENSE_PATH, serve
         from lan_shards import SHARD_PATH, serve_shard
         if self.path == SHARD_PATH:
             serve_shard(self)
             return
+        from lan_dense import DENSE_PATH, serve
         if self.path == DENSE_PATH:
             serve(self)
             return
@@ -595,7 +596,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--threads", type=int, default=recommended_threads())
     parser.add_argument("--dense-openmvs-dir", type=Path, help="Явно разрешить плотные задания с этим OpenMVS")
-    parser.add_argument("--shard-openmvs-dir", type=Path, help="Explicitly enable experimental initial-depth shards with patched CPU OpenMVS")
+    parser.add_argument("--shard-openmvs-dir", type=Path, help="Эксперимент: явно разрешить пакеты камер с модифицированным CPU OpenMVS")
     args = parser.parse_args()
     if not 1 <= args.threads <= 64 or not 0 <= args.port <= 65535:
         parser.error("Потоки должны быть в диапазоне 1–64, порт в диапазоне 0–65535.")
@@ -607,15 +608,16 @@ def main() -> int:
             dense_engine = args.dense_openmvs_dir.resolve()
             for name in ("InterfaceCOLMAP", "DensifyPointCloud"):
                 executable(dense_engine, name)
-        shard_engine = None
+        shard_engine = shard_identity = None
         if args.shard_openmvs_dir is not None:
             from depth_checkpoint import engine_identity
             shard_engine = args.shard_openmvs_dir.resolve()
-            engine_identity(shard_engine, lambda: None)
+            _, _, shard_identity = engine_identity(shard_engine, lambda: None)
         with TemporaryDirectory(prefix="spatial-photo-tls-") as directory:
             context, fingerprint = node_context(Path(directory))
         token = secrets.token_hex(16)
-        with NodeServer((args.host, args.port), context, token, args.threads, pycolmap, dense_engine, shard_engine) as server:
+        with NodeServer((args.host, args.port), context, token, args.threads, pycolmap, dense_engine,
+                        shard_engine, shard_identity) as server:
             port = server.server_port
             addresses = {server.server_address[0]}
             if addresses == {"0.0.0.0"}:

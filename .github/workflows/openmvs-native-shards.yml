@@ -15,7 +15,8 @@ permissions:
 
 concurrency:
   group: native-shards-${{ github.ref }}
-  cancel-in-progress: true
+  # A dependency build can take an hour; retain the running native experiment.
+  cancel-in-progress: false
 
 jobs:
   native-shards:
