@@ -24,6 +24,16 @@
 # backends (AGPL-3.0, LGPL-2.1) are WARNINGS here: they may only enter the
 # product through the separate-adapter process after legal review.
 dependencies:
+  - name: PDAL
+    repository: https://github.com/PDAL/PDAL
+    version: planned
+    code_license: BSD-3-Clause
+    model_license: null
+    commercial_use: yes
+    redistribution: conditional
+    status: planned
+    notes: Optional external PDAL CLI research COPC writer; not downloaded or bundled. Exact engine hash recorded; pin and review native distribution before product adoption.
+    security_notes: Use trusted native executables only; real COPC decoding and large dataset acceptance pending.
   - name: laspy
     repository: https://github.com/laspy/laspy
     version: "2.6.1"
