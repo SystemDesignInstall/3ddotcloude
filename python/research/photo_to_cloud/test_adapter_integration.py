@@ -62,7 +62,7 @@ class ExportIntegrationTests(unittest.TestCase):
         ui.root = Mock()
         ui.research_destination = Mock(return_value=self.output)
         ui.start_research = Mock()
-        with patch('research_ui.filedialog.askopenfilename', side_effect=[str(self.source),str(self.engine)]), patch('research_ui.simpledialog.askinteger', return_value=50):
+        with patch('research_ui.filedialog.askopenfilename', return_value=str(self.source)), patch.object(ui, 'select_research_engine', return_value=str(self.engine)), patch('research_ui.simpledialog.askinteger', return_value=50):
             ui.optimize_glb()
         ui.start_research.assert_called_once_with('optimize-glb', self.output,
             [str(self.source),self.output,str(self.engine),'--ratio',.5])

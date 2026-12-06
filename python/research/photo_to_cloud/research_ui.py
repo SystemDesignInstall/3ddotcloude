@@ -318,6 +318,56 @@ class ResearchMixin:
         if dialog is not None and dialog.winfo_exists():
             dialog.on_finished(status)
 
+    def select_research_engine(self, key, title):
+        from engine_preferences import native_path, save
+        paths = getattr(self, 'engine_paths', {})
+        previous = native_path(paths.get(key))
+        options = {}
+        if previous is not None:
+            options = {'initialdir': str(previous.parent), 'initialfile': previous.name}
+        value = filedialog.askopenfilename(parent=self.root, title=title,
+            filetypes=[('Программа', '*.exe'), ('Все файлы', '*')], **options)
+        if not value:
+            return None
+        selected = native_path(value)
+        if selected is None:
+            messagebox.showerror('Движок не найден', 'Выберите существующий исполняемый файл, не скрипт.', parent=self.root)
+            return None
+        paths[key] = str(selected)
+        self.engine_paths = paths
+        try:
+            save(paths)
+        except (OSError, ValueError):
+            messagebox.showwarning('Настройки', 'Не удалось сохранить путь. Он доступен до закрытия приложения.', parent=self.root)
+        return str(selected)
+
+    def show_external_engines(self):
+        from engine_preferences import LABELS, inventory
+        paths = getattr(self, 'engine_paths', {})
+        dialog = tk.Toplevel(self.root)
+        dialog.title('Внешние движки')
+        dialog.transient(self.root)
+        panel = ttk.Frame(dialog, padding=12)
+        panel.pack(fill='both', expand=True)
+        ttk.Label(panel, text='Проверяется наличие файла, а не совместимость или GPU.', wraplength=500).pack(anchor='w')
+        for key, label in LABELS.items():
+            row = ttk.Frame(panel)
+            row.pack(fill='x', pady=5)
+            ttk.Label(row, text=label, width=17).pack(side='left')
+            status = tk.StringVar()
+            def refresh(k=key, v=status):
+                item = inventory(getattr(self, 'engine_paths', {}))[k]
+                v.set(('Файл найден: ' if item['available'] else 'Не найден: ' if item['configured'] else 'Не выбран') + item['path'])
+            def choose(k=key, name=label, update=refresh):
+                self.select_research_engine(k, name)
+                update()
+            ttk.Label(row, textvariable=status, wraplength=340).pack(side='left', fill='x', expand=True)
+            ttk.Button(row, text='Выбрать…', command=choose).pack(side='right')
+            refresh()
+        ttk.Button(panel, text='Закрыть', command=dialog.destroy).pack(anchor='e', pady=(8,0))
+        dialog.grab_set()
+        dialog.wait_window()
+
     def export_visual_derivative(self, operation):
         if self.research_busy() or self.dense_queue_running():
             return
@@ -327,9 +377,8 @@ class ResearchMixin:
             filetypes=[('GLB', '*.glb')] if glb else [('LAS / LAZ', '*.las *.laz')])
         if not source:
             return
-        engine = filedialog.askopenfilename(parent=self.root,
-            title='Проверенный gltfpack' if glb else 'Проверенный PDAL CLI',
-            filetypes=[('Программа', '*.exe'), ('Все файлы', '*')])
+        engine = self.select_research_engine('gltfpack' if glb else 'pdal',
+            'Проверенный gltfpack' if glb else 'Проверенный PDAL CLI')
         if not engine:
             return
         if glb:
@@ -401,8 +450,7 @@ class ResearchMixin:
         source = filedialog.askdirectory(title='Папка реконструкции или dense_workspace', parent=self.root)
         if not source:
             return
-        engine = filedialog.askopenfilename(title='Отдельный COLMAP с HIP (не COLMAP-CL)',
-            filetypes=[('Программа', '*.exe'), ('Все файлы', '*')], parent=self.root)
+        engine = self.select_research_engine('hip', 'Отдельный COLMAP с HIP (не COLMAP-CL)')
         if not engine:
             return
         gpu = simpledialog.askinteger('GPU', 'Индекс GPU в выбранной сборке COLMAP',

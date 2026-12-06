@@ -63,7 +63,8 @@ def optimize(source: Path, output: Path, executable: Path, *,
     executable = executable.expanduser().resolve(strict=True)
     output = output.expanduser().absolute()
     if (source.suffix.lower() != ".glb" or output.suffix.lower() != ".glb"
-            or not source.is_file() or not executable.is_file()):
+            or not source.is_file() or not executable.is_file()
+            or executable.suffix.lower() in ('.bat', '.cmd', '.ps1', '.sh', '.py', '.lnk')):
         raise ValueError("Choose a GLB input/output and a native gltfpack executable")
     if output.exists() or output.is_symlink() or output.resolve() == source:
         raise FileExistsError("Output must be a new GLB")

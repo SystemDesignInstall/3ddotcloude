@@ -123,7 +123,7 @@ class ResearchUiTests(unittest.TestCase):
         ui.start_research = Mock()
         with patch('research_ui.messagebox.askyesno', return_value=True), \
              patch('research_ui.filedialog.askdirectory', return_value='workspace'), \
-             patch('research_ui.filedialog.askopenfilename', return_value='colmap.exe'), \
+             patch.object(ui, 'select_research_engine', return_value='colmap.exe'), \
              patch('research_ui.simpledialog.askinteger', side_effect=[2, 2560]):
             ui.replay_hip_dense()
         ui.start_research.assert_called_once_with('hip-replay', Path('result'),

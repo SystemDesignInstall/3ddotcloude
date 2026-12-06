@@ -107,6 +107,8 @@ class App(ResearchMixin):
         self.detecting_hardware = False
         self.opening_capture = False
         self.node_code = ""
+        from engine_preferences import load as load_engine_preferences
+        self.engine_paths = load_engine_preferences()
         self.node_status = tk.StringVar(value="Только основной ПК")
         self.images = tk.StringVar()
         self.destination = tk.StringVar()
@@ -262,6 +264,7 @@ class App(ResearchMixin):
         self.install_cl_button = job_button(cl_row, "Установить COLMAP-CL для AMD", self.install_colmap_cl)
         self.install_cl_button.pack(side="left")
         ttk.Label(cl_row, text="Внешний экспериментальный движок", wraplength=350).pack(side="left", padx=8)
+        job_button(hardware, "Внешние движки HIP / GLB / COPC…", self.show_external_engines).pack(anchor="w", pady=(6, 0))
 
         # The result, cancellation and diagnostics never disappear when changing tabs.
         actions = ttk.Frame(frame)
