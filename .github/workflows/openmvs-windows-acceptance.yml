@@ -39,13 +39,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: microsoft/vcpkg
-          ref: ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0
+          ref: 37bb045f3c7a747d3e5d1c13b6fe6a0aec4b5d00
           path: native-vcpkg
           persist-credentials: false
       - uses: actions/cache@v4
         with:
           path: ${{ env.LOCALAPPDATA }}/vcpkg/archives
-          key: openmvs-cpu-windows2022-ef7dbf94-${{ hashFiles('openmvs-native/vcpkg.json') }}
+          key: openmvs-cpu-windows2022-37bb045f-${{ hashFiles('openmvs-native/vcpkg.json') }}
       - name: Bootstrap vcpkg
         run: cmd /c native-vcpkg\bootstrap-vcpkg.bat -disableMetrics
       - name: Configure CPU-only OpenMVS
