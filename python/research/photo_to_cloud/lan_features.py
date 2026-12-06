@@ -477,6 +477,10 @@ class NodeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
+        from node_resources import RESOURCE_PATH, serve_resources
+        if self.path == RESOURCE_PATH:
+            serve_resources(self)
+            return
         from lan_shards import SHARD_HEALTH, serve_health
         if self.path == SHARD_HEALTH:
             serve_health(self)
