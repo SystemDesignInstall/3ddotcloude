@@ -36,7 +36,7 @@ class CopcExportTests(unittest.TestCase):
     def runner(self, args, cwd, cancel):
         self.calls.append(args)
         pipeline = json.loads(Path(args[2]).read_text())
-        self.assertEqual(pipeline[0]["filename"], str(self.source))
+        self.assertTrue(Path(pipeline[0]["filename"]).samefile(self.source))
         self.assertEqual(pipeline[1]["type"], "writers.copc")
         self.assertEqual(pipeline[1]["forward"], "all")
         self.assertEqual(pipeline[1]["extra_dims"], "all")
