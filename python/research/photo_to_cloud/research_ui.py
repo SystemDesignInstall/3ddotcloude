@@ -104,7 +104,62 @@ class ControlPairsDialog(simpledialog.Dialog):
         self.result = self.pairs
 
 
+def shard_coordinate_command(args, cancel_file):
+    prefix = ([sys.executable, '--initial-depth-shard'] if getattr(sys, 'frozen', False)
+              else [sys.executable, '-u', str(Path(__file__).with_name('initial_depth_shards.py'))])
+    return prefix + ['coordinate', *map(str,args), '--cancel-file', str(cancel_file)]
+
+
 class ResearchMixin:
+    def coordinate_dense_project(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        if not messagebox.askyesno('Распределённая реконструкция — эксперимент',
+                'Требуется одинаковая модифицированная сборка CPU OpenMVS на всех ПК. '
+                'На удалённых узлах явно включите --shard-openmvs-dir. '
+                'При отказе узла этот режим отменяет весь расчёт; автоматического возобновления нет. '
+                'Продолжить?', parent=self.root):
+            return
+        source = filedialog.askdirectory(title='Подготовленное плотное задание (job.json)', parent=self.root)
+        if not source:
+            return
+        if dense_job_report(Path(source)) is None:
+            messagebox.showerror('Задание не найдено','Сначала подготовьте плотное задание.',parent=self.root)
+            return
+        engine = filedialog.askdirectory(title='Отдельная папка модифицированного CPU OpenMVS',parent=self.root)
+        if not engine:
+            return
+        count = simpledialog.askinteger('Вычислительные узлы','Число удалённых ПК (без основного)',
+            initialvalue=1,minvalue=1,maxvalue=7,parent=self.root)
+        if count is None:
+            return
+        codes = []
+        for i in range(count):
+            code = simpledialog.askstring('Вычислительные узлы',f'Код подключения ПК {i+1}',
+                                          parent=self.root,show='*')
+            if not code:
+                return
+            codes.append(code.strip())
+        from distributed_depth import parse_pool
+        try:
+            pool = json.dumps(codes)
+            parse_pool(pool)
+            threads = int(self.threads.get())
+            if not 1 <= threads <= 64:
+                raise ValueError('Укажите 1–64 потока CPU')
+        except (ValueError,TypeError):
+            messagebox.showerror('Настройки','Проверьте уникальные коды узлов и число потоков CPU.',parent=self.root)
+            return
+        batch = simpledialog.askinteger('Пакеты камер','Максимум опорных камер в пакете',
+            initialvalue=256,minvalue=1,maxvalue=1024,parent=self.root)
+        if batch is None:
+            return
+        out = self.research_destination('distributed-depth')
+        if out is not None:
+            self.start_research('distributed-depth',out,
+                ['--job',source,'--output',out,'--openmvs-dir',engine,'--threads',threads,
+                 '--batch-size',batch],shard_pool=pool)
+
     def research_busy(self):
         return self.process or self.installing or self.detecting_hardware
 
@@ -509,16 +564,20 @@ class ResearchMixin:
             self.start_research('dense-send', out, ['--job', source, '--output', out],
                                 dense_action='send', node_code=self.node_code)
 
-    def start_research(self, operation, out, args, *, dense_action=None, node_code=''):
+    def start_research(self, operation, out, args, *, dense_action=None, node_code='', shard_pool=None):
         if self.research_busy():
             return
         cancel_dir = tempfile.TemporaryDirectory(prefix='spatial-research-cancel-')
         cancel_file = Path(cancel_dir.name)/'cancel'
         environment = {**os.environ, 'PYTHONUTF8':'1', 'PYTHONUNBUFFERED':'1'}
         environment.pop('SPATIAL_PHOTO_NODE', None)
+        environment.pop('SPATIAL_PHOTO_SHARD_NODES', None)
+        if shard_pool is not None:
+            environment['SPATIAL_PHOTO_SHARD_NODES'] = shard_pool
         if node_code:
             environment['SPATIAL_PHOTO_NODE'] = node_code
-        command = (dense_job_command(dense_action, args, cancel_file) if dense_action
+        command = (shard_coordinate_command(args,cancel_file) if operation == 'distributed-depth'
+                   else dense_job_command(dense_action, args, cancel_file) if dense_action
                    else research_command(operation, [*args, '--cancel-file', cancel_file]
                                          if operation in ('hip-replay', 'optimize-glb', 'export-copc', 'clean-statistical') else args))
         try:
@@ -551,6 +610,26 @@ class ResearchMixin:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')
             return
+        if code == 0 and task == 'research-distributed-depth':
+            try:
+                path = self.result_dir/'coordinator.json'
+                if path.stat().st_size > 64*1024**2:
+                    raise ValueError('report too large')
+                report = json.loads(path.read_text(encoding='utf-8'))
+                dense = dense_job_report(self.result_dir,result=True)
+                if (report.get('schema') != 'spatial.photo.distributed-depth-coordinator.v1'
+                        or dense is None or report.get('job_id') != dense.get('job_id')
+                        or report.get('point_count') != dense.get('point_count')
+                        or not (self.result_dir/'dense.ply').is_file()):
+                    raise ValueError('invalid result')
+                self.preview_button.configure(state='normal')
+                self.status.set(f"Распределённый расчёт: {dense['point_count']} точек. "
+                                'Проверьте геометрию; метрическая точность не подтверждена.')
+                return
+            except (OSError,ValueError,AttributeError,KeyError):
+                self.preview_button.configure(state='disabled')
+                self.status.set('Не удалось подтвердить результат распределённого расчёта.')
+                return
         if code == 0 and task == 'research-dense-create':
             if dense_job_report(self.result_dir) is not None:
                 self.preview_button.configure(state='disabled')

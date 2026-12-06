@@ -230,6 +230,7 @@ class App(ResearchMixin):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
         self.queue_button = job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue)
         self.queue_button.pack(anchor="w", pady=4)
+        job_button(clouds, "Распределённый расчёт одного проекта…", self.coordinate_dense_project).pack(anchor="w", pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
                   wraplength=650).pack(anchor="w", pady=(8, 0))
 
@@ -791,7 +792,7 @@ class App(ResearchMixin):
                 if kind == "line":
                     self.append_log(value)
                     if ((self.current_task == "model" and value.startswith("Этап "))
-                            or (self.current_task in ("research-dense-create", "research-dense-send")
+                            or (self.current_task in ("research-dense-create", "research-dense-send", "research-distributed-depth")
                                 and value.startswith("Этап LAN:"))) and not self.cancel_requested:
                         self.status.set(value.strip())
                 elif kind in ("capture_ready", "capture_error"):
@@ -999,7 +1000,7 @@ class App(ResearchMixin):
             try:
                 self.cancel_requested = True
                 if self.current_task in ("research-dense-create", "research-dense-send", "research-hip-replay",
-                                         "research-optimize-glb", "research-export-copc", "research-clean-statistical"):
+                                         "research-optimize-glb", "research-export-copc", "research-clean-statistical", "research-distributed-depth"):
                     self.cancel_file.write_text("cancel\n", encoding="ascii")
                 elif self.current_task and self.current_task.startswith("research-"):
                     # Research workers write only to new output directories.
