@@ -264,6 +264,9 @@ if __name__ == "__main__":
         print("Comparing both profiles on the same real photographs", flush=True)
         check_model(args.executable, args.benchmark_images, args.output, args.openmvs)
         check_model(args.executable, args.benchmark_images, args.output, args.openmvs, quality="detail")
+        subprocess.run([str(args.executable), "--benchmark-report", "--images", str(args.benchmark_images),
+                        "--runs", str(args.output / "dense"), str(args.output / "dense-detail"),
+                        "--output", str(args.output / "comparison")], check=True, timeout=120)
     else:
         check_mesh_worker_entrypoint(args.executable, args.output)
         check_texture_worker_entrypoint(args.executable, args.openmvs, args.output)

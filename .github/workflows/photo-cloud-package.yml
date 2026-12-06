@@ -107,3 +107,11 @@ jobs:
           --openmvs "${{ runner.temp }}/openmvs-test"
           --benchmark-images "${{ github.workspace }}/profile-benchmark-photos/images"
           --output "${{ runner.temp }}/photo-cloud-benchmark"
+
+      - name: Publish measured profile comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpatialPhotoCloud-Benchmark
+          path: ${{ runner.temp }}/photo-cloud-benchmark/comparison/
+          if-no-files-found: error
+          retention-days: 14

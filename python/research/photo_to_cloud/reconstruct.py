@@ -563,8 +563,10 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
               f"{selected_gpu['platform_index']}/{selected_gpu['device_index']} "
               f"(COLMAP-CL gpu_index={selected_gpu['colmap_gpu_index']}).", flush=True)
 
+    validation_started = time.monotonic()
     print(f"Проверка {len(paths)} изображений...", flush=True)
     validate_images(paths, cancel_file)
+    validation_seconds = round(time.monotonic() - validation_started, 3)
     check_cancel(cancel_file)
     # Report input, destination and engine problems before requiring the heavy
     # reconstruction wheel. This also keeps the output folder untouched when a
@@ -592,6 +594,7 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
         },
         "pycolmap_version": pycolmap.__version__,
         "scale": "unknown", "started_unix_seconds": time.time(),
+        "image_validation_seconds": validation_seconds,
         "compute_backends": {
             "cr2_conversion": "not required",
             "feature_extraction": "CPU",
@@ -626,7 +629,9 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
         if any(path.suffix.lower() == ".cr2" for path in paths):
             from raw_import import prepare_images
             print("Подготовка рабочих копий CR2 на CPU; исходные файлы не меняются…", flush=True)
+            raw_started = time.monotonic()
             processing_images, image_map = prepare_images(paths, images, output, lambda: check_cancel(cancel_file))
+            report["raw_preparation_seconds"] = round(time.monotonic() - raw_started, 3)
             image_names = [entry["prepared"] for entry in image_map]
             report.update(prepared_directory="prepared_images", image_mapping=image_map)
             report["compute_backends"]["cr2_conversion"] = "CPU"
@@ -891,6 +896,7 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 )
             print("4/4. Подготовка и построение плотного облака...", flush=True)
             workspace = output / "dense_workspace"
+            undistort_started = time.monotonic()
             pycolmap.undistort_images(workspace, sparse / str(model_id), processing_images, num_threads=threads,
                                      cancellation_token=watch.token)
             check_cancel(cancel_file)
@@ -899,10 +905,13 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
             if len(prepared) != model.num_reg_images():
                 raise ReconstructionError("COLMAP подготовил не все изображения для плотной реконструкции.")
             validate_images(prepared, cancel_file)
+            report["undistort_and_validation_seconds"] = round(time.monotonic() - undistort_started, 3)
             if mode == "dense-cpu":
                 scene, dense_scene = output / "scene.mvs", output / "dense.mvs"
+                interface_started = time.monotonic()
                 run_program([str(interface), "-i", str(workspace), "-o", str(scene),
                              "--image-folder", str(workspace / "images"), "--max-threads", str(threads)], output, cancel_file)
+                report["openmvs_interface_seconds"] = round(time.monotonic() - interface_started, 3)
                 dense_started = time.monotonic()
                 run_program([str(densifier), "-i", str(scene), "-o", str(dense_scene),
                              "--max-threads", str(threads), "--resolution-level", str(resolution_level),
@@ -912,10 +921,12 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 result_path = output / "dense.ply"
             elif mode == "dense-opencl":
                 print("Плотная реконструкция на выбранной OpenCL GPU (эксперимент)…", flush=True)
+                dense_started = time.monotonic()
                 run_cl([str(colmap), "patch_match_stereo", "--workspace_path", str(workspace),
                         "--workspace_format", "COLMAP", "--PatchMatchStereo.max_image_size", "1280",
                         "--PatchMatchStereo.num_iterations", "3", "--PatchMatchStereo.geom_consistency", "0",
                         "--PatchMatchStereo.gpu_index", str(selected_gpu["colmap_gpu_index"])], selected_gpu)
+                report["densify_seconds"] = round(time.monotonic() - dense_started, 3)
                 report["compute_backends"]["dense_stereo"] = "COLMAP-CL OpenCL (verified)"
                 report["opencl_stages"]["patch_match_stereo"] = {
                     "status": "verified", "backend": "COLMAP-CL OpenCL", "device": selected_gpu["device"],
@@ -923,19 +934,25 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 report["opencl_device_verified"] = True
                 save_report(report_path, report)
                 result_path = output / "dense.ply"
+                fusion_started = time.monotonic()
                 run_cl([str(colmap), "stereo_fusion", "--workspace_path", str(workspace),
                         "--workspace_format", "COLMAP", "--input_type", "photometric",
                         "--output_path", str(result_path)])
+                report["stereo_fusion_seconds"] = round(time.monotonic() - fusion_started, 3)
                 report["compute_backends"]["stereo_fusion"] = "COLMAP CPU"
             else:
                 print("Режим AMD требует рабочей HIP/ROCm-сборки COLMAP; совместимость карты не проверена.", flush=True)
+                dense_started = time.monotonic()
                 run_program([str(colmap), "patch_match_stereo", "--workspace_path", str(workspace),
                              "--workspace_format", "COLMAP", "--PatchMatchStereo.max_image_size", "1600"], output, cancel_file)
+                report["densify_seconds"] = round(time.monotonic() - dense_started, 3)
                 report["compute_backends"]["dense_stereo"] = "COLMAP HIP requested; GPU not verified"
                 result_path = output / "dense.ply"
+                fusion_started = time.monotonic()
                 run_program([str(colmap), "stereo_fusion", "--workspace_path", str(workspace),
                              "--workspace_format", "COLMAP", "--input_type", "geometric",
                              "--output_path", str(result_path)], output, cancel_file)
+                report["stereo_fusion_seconds"] = round(time.monotonic() - fusion_started, 3)
                 report["compute_backends"]["stereo_fusion"] = "COLMAP CPU"
         else:
             print("4/4. Сохранение разреженного облака...", flush=True)

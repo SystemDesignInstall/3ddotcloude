@@ -53,12 +53,15 @@ def build_model(images: Path, output: Path, threads: int, openmvs_dir: Path | No
                 cancel_file=cancel_file, quality_profile=quality_profile, pairing=pairing,
                 reuse_features=reuse_features, matching_strategy=matching_strategy)
 
+    reconstruction_seconds = round(time.monotonic() - started, 3)
     mesh_path = output / "model-mesh.ply"
     stage = "mesh"
     report = {"status": "failed", "stage": stage, "point_cloud": "dense.ply",
-              "scale": "unknown", "quality_profile": quality_profile}
+              "scale": "unknown", "quality_profile": quality_profile,
+              "reconstruction_seconds": reconstruction_seconds}
     try:
         print("Этап 2 из 3. Плотное облако → сетка", flush=True)
+        mesh_started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="mesh-", dir=output) as directory:
             candidate = Path(directory) / mesh_path.name
             # OpenMVS interprets dots in the full output path as an extension.
@@ -70,12 +73,15 @@ def build_model(images: Path, output: Path, threads: int, openmvs_dir: Path | No
             metadata = inspect_mesh(candidate)
             check_cancel(cancel_file)
             publish_without_replacement(candidate, mesh_path)
-        report.update(mesh=mesh_path.name, mesh_faces=metadata["face_count"])
+        report.update(mesh=mesh_path.name, mesh_faces=metadata["face_count"],
+                      mesh_seconds=round(time.monotonic() - mesh_started, 3))
         stage = "texture"
         print("Этап 3 из 3. Сетка + фотографии → текстурированный GLB", flush=True)
+        texture_started = time.monotonic()
         texture = build_textured_model(mesh_path, output / "dense_workspace", openmvs_dir,
                                        output / "model.glb", threads, cancel_file)
-        report.update(status="succeeded", stage="complete", model="model.glb", texturing=texture)
+        report.update(status="succeeded", stage="complete", model="model.glb", texturing=texture,
+                      texture_seconds=round(time.monotonic() - texture_started, 3))
     except (ReconstructionCancelled, TextureCancelled) as exc:
         report.update(status="cancelled", stage=stage, error=str(exc))
         raise

@@ -1011,6 +1011,9 @@ class App(ResearchMixin):
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--benchmark-report"]:
+        from benchmark_report import main as benchmark_main
+        return benchmark_main(sys.argv[2:])
     if sys.argv[1:2] == ["--model-worker"]:
         for stream in (sys.stdout, sys.stderr):
             if stream is not None and hasattr(stream, "reconfigure"):
