@@ -10,15 +10,41 @@ from scipy.spatial import cKDTree
 from merge_clouds import digest, read_ply, xyz
 
 
+def open3d_statistical_indices(points, neighbors, std_ratio):
+    """Use upstream SOR only to select measured points, never to rewrite them."""
+    try:
+        import open3d as o3d
+    except ImportError as exc:
+        raise ValueError("Open3D unavailable; use a separate Python 3.12 environment with open3d==0.19.0") from exc
+    if o3d.__version__ != "0.19.0":
+        raise ValueError("This experimental adapter requires Open3D 0.19.0")
+    cloud = o3d.geometry.PointCloud()
+    cloud.points = o3d.utility.Vector3dVector(np.ascontiguousarray(points, dtype=np.float64))
+    _, raw = cloud.remove_statistical_outlier(nb_neighbors=neighbors, std_ratio=std_ratio)
+    indices = np.asarray(raw)
+    if not len(indices):
+        return np.empty(0, dtype=np.int64)
+    if (indices.ndim != 1 or indices.dtype.kind not in "iu"
+            or np.any(indices >= len(points)) or np.any(indices < 0)
+            or len(np.unique(indices)) != len(indices)):
+        raise ValueError("Open3D returned invalid inlier indices")
+    return np.sort(indices.astype(np.int64))
+
+
 def select_vertices(points, *, deduplicate=False, voxel=0.0, radius=0.0,
-                    min_neighbors=3, min_retained=0.1):
+                    min_neighbors=3, min_retained=0.1,
+                    statistical_neighbors=0, statistical_std_ratio=2.0):
     p = np.asarray(points, dtype=np.float64)
     if p.ndim != 2 or p.shape[1] != 3 or not len(p) or not np.isfinite(p).all():
         raise ValueError('Expected finite nonempty XYZ')
     if (not np.isfinite([voxel, radius, min_retained]).all() or voxel < 0 or radius < 0
             or not 0 < min_retained <= 1 or not isinstance(min_neighbors, int) or min_neighbors < 1):
         raise ValueError('Invalid cleanup settings')
-    if not deduplicate and voxel == 0 and radius == 0:
+    if (type(statistical_neighbors) is not int or not 0 <= statistical_neighbors <= 256
+            or statistical_neighbors == 1 or not np.isfinite(statistical_std_ratio)
+            or not 0 < statistical_std_ratio <= 100):
+        raise ValueError('Invalid statistical filter settings')
+    if not deduplicate and voxel == 0 and radius == 0 and statistical_neighbors == 0:
         raise ValueError('Select at least one cleanup operation')
     ids = np.arange(len(p))
     counts = {'input': len(ids)}
@@ -32,6 +58,11 @@ def select_vertices(points, *, deduplicate=False, voxel=0.0, radius=0.0,
         count = tree.query_ball_point(p[ids], radius, return_length=True, workers=1)
         ids = ids[count - 1 >= min_neighbors]
     counts['after_radius'] = len(ids)
+    if statistical_neighbors:
+        if len(ids) <= statistical_neighbors:
+            raise ValueError('Too few retained points for statistical filtering')
+        ids = ids[open3d_statistical_indices(p[ids], statistical_neighbors, statistical_std_ratio)]
+        counts['after_statistical'] = len(ids)
     if voxel > 0 and len(ids):
         # Fixed origin in the input coordinate system; do not shift on cropping.
         with np.errstate(over='ignore', invalid='ignore'):
@@ -56,7 +87,8 @@ def select_vertices(points, *, deduplicate=False, voxel=0.0, radius=0.0,
 
 
 def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
-          min_neighbors=3, min_retained=0.1, point_limit=10000000, merge_report=None):
+          min_neighbors=3, min_retained=0.1, point_limit=10000000, merge_report=None,
+          statistical_neighbors=0, statistical_std_ratio=2.0):
     source, output = Path(source), Path(output)
     if output.exists() or not isinstance(point_limit, int) or point_limit < 1:
         raise ValueError('Output directory must be new; point limit must be positive')
@@ -73,7 +105,9 @@ def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
         parent_hash = hashlib.sha256(raw).hexdigest()
     data, types, hints = read_ply(source, point_limit)
     ids, counts = select_vertices(xyz(data), deduplicate=deduplicate, voxel=voxel,
-                                 radius=radius, min_neighbors=min_neighbors, min_retained=min_retained)
+                                 radius=radius, min_neighbors=min_neighbors, min_retained=min_retained,
+                                 statistical_neighbors=statistical_neighbors,
+                                 statistical_std_ratio=statistical_std_ratio)
     dtype = np.dtype([(n, types[n]) for n in data.dtype.names]).newbyteorder('<')
     names = {'i1':'char','u1':'uchar','i2':'short','u2':'ushort','i4':'int','u4':'uint','f4':'float','f8':'double'}
     output.mkdir(exist_ok=False)
@@ -91,10 +125,13 @@ def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
                   output_sha256=digest(target), counts=counts,
                   removed_points=len(data)-len(ids), retained_fraction=len(ids)/len(data),
                   parameters=dict(deduplicate=deduplicate, voxel=voxel, radius=radius,
-                                  min_neighbors=min_neighbors, min_retained=min_retained, point_limit=point_limit),
+                                  min_neighbors=min_neighbors, min_retained=min_retained, point_limit=point_limit,
+                                  statistical_neighbors=statistical_neighbors,
+                                  statistical_std_ratio=statistical_std_ratio),
+                  statistical_backend='Open3D 0.19.0 CPU' if statistical_neighbors else None,
                   coordinate_units='meters_hint' if 'comment SpatialPhotoCloud units meters' in hints else 'unknown',
                   numpy=np.__version__, scipy=scipy.__version__,
-                  policy='first exact XYZ; radius counts other retained vertices; nearest measured vertex to voxel centroid; first index on ties',
+                  policy='first exact XYZ; radius counts other retained vertices; optional Open3D statistical inlier selection before voxel sampling; nearest measured vertex to voxel centroid; first index on ties',
                   limitations=['May remove valid sparse features; no semantic filtering',
                                'All retained vertex attributes copied; conflicting duplicates discarded',
                                'No independent accuracy validation; non-vertex metadata not preserved'])
@@ -115,6 +152,9 @@ def main():
     p.add_argument('--min-retained', type=float, default=0.1)
     p.add_argument('--point-limit', type=int, default=10000000)
     p.add_argument('--merge-report', type=Path)
+    p.add_argument('--statistical-neighbors', type=int, default=0,
+                   help='Open3D statistical outlier filter; 0 disables, 2–256 enables')
+    p.add_argument('--statistical-std-ratio', type=float, default=2.0)
     try:
         print(json.dumps(clean(**vars(p.parse_args())), indent=2, allow_nan=False))
     except (ValueError, TypeError, OSError, KeyError) as error:
