@@ -30,3 +30,35 @@ class DenseSchedulerTests(TestCase):
                 cap.return_value = report
                 with self.assertRaises(ValueError):
                     probe_node("c")
+
+
+
+class DensePoolTests(TestCase):
+    def code(self, host, token="a"):
+        return f"{host}:8462/" + "b"*64 + "." + token*32
+
+    def test_pool_dedup_and_limit(self):
+        from dense_scheduler import node_codes
+        a, b = self.code("127.0.0.1"), self.code("127.0.0.2")
+        changed = self.code("127.0.0.1", "c")
+        self.assertEqual(node_codes(a,[b,changed]), (changed,b))
+        self.assertEqual(len(node_codes(a,[self.code(f"127.0.0.{i}") for i in range(2,12)])),8)
+
+    def test_pool_prefers_available_and_current(self):
+        from dense_scheduler import select_node, eligible_pool_dispatch
+        a,b,c = [self.code(f"127.0.0.{i}") for i in range(1,4)]
+        results = ((a,None),(b,8),(c,16))
+        self.assertEqual(select_node(results,(a,b,c)),(c,16))
+        self.assertEqual(select_node(results,(a,b)),(b,8))
+        rows = [{"id":"a","status":"queued"}]
+        args = dict(enabled=True,busy=False,current_codes=(a,b,c),probed_codes=(a,b,c),results=results)
+        self.assertEqual(eligible_pool_dispatch(rows,"a",**args),(rows[0],(c,16)))
+        self.assertIsNone(eligible_pool_dispatch(rows,"a",**{**args,"current_codes":(a,b)}))
+        self.assertIsNone(eligible_pool_dispatch(rows,"a",**{**args,"busy":True}))
+
+    def test_probe_pool_isolates_offline_node(self):
+        from dense_scheduler import probe_pool
+        with patch("dense_scheduler.probe_node", side_effect=[8, ValueError("unavailable")]):
+            results = probe_pool(("a","b"))
+        self.assertEqual(sorted(t for _,t in results if t is not None),[8])
+        self.assertEqual(sum(t is None for _,t in results),1)

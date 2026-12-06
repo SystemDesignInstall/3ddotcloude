@@ -4,10 +4,11 @@ from queue import Empty, Queue
 from threading import Thread
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from dense_queue import DenseQueue, RETRYABLE, default_path
-from dense_scheduler import eligible_after_probe, next_queued, probe_node
+from dense_scheduler import (MAX_NODES, eligible_pool_dispatch, next_queued,
+                             node_codes, node_label, probe_pool)
 
 LABELS = {"queued":"В очереди", "running":"Выполняется", "succeeded":"Готово",
           "failed":"Ошибка", "cancelled":"Отменено", "interrupted":"Прервано"}
@@ -26,8 +27,8 @@ class DenseQueueDialog(tk.Toplevel):
         self.generation = 0
         self.protocol("WM_DELETE_WINDOW", self.close_dialog)
         self.title("Очередь плотной реконструкции")
-        self.geometry("760x420")
-        self.minsize(580, 350)
+        self.geometry("820x540")
+        self.minsize(680, 460)
         self.transient(app.root)
         ttk.Label(self, text="Задания сохраняются после закрытия приложения. Автозапуск обрабатывает только новые задания по очереди.",
                   wraplength=680).pack(anchor="w", padx=12, pady=10)
@@ -36,6 +37,21 @@ class DenseQueueDialog(tk.Toplevel):
         ttk.Checkbutton(monitor, text="Автозапуск очереди", variable=self.auto,
                         command=self.toggle_auto).pack(side="left")
         ttk.Label(monitor, textvariable=self.node_state, wraplength=420).pack(side="left", padx=10)
+        nodes = ttk.LabelFrame(self, text="Вычислительные узлы (только текущий сеанс)")
+        nodes.pack(fill="x", padx=12, pady=(0,8))
+        self.nodes = ttk.Treeview(nodes, columns=("endpoint","health"), show="headings", height=3, selectmode="browse")
+        self.nodes.heading("endpoint", text="Адрес")
+        self.nodes.heading("health", text="Доступность / CPU")
+        self.nodes.column("endpoint", width=220)
+        self.nodes.column("health", width=260)
+        self.nodes.pack(side="left", fill="x", expand=True, padx=4, pady=4)
+        node_actions = ttk.Frame(nodes)
+        node_actions.pack(side="right", padx=6)
+        ttk.Button(node_actions, text="Добавить узел", command=self.add_node).pack(fill="x", pady=2)
+        ttk.Button(node_actions, text="Удалить узел", command=self.remove_node).pack(fill="x", pady=2)
+        ttk.Button(node_actions, text="Проверить узлы", command=self.request_probe).pack(fill="x", pady=2)
+        self.node_results = ()
+        self.manual_probe = False
         self.tree = ttk.Treeview(self, columns=("state","attempt","source"), show="headings", selectmode="browse")
         for col, label, width in (("state","Состояние",120),("attempt","Попытки",75),("source","Задание",390)):
             self.tree.heading(col, text=label)
@@ -71,6 +87,7 @@ class DenseQueueDialog(tk.Toplevel):
             if old and self.tree.exists(old[0]):
                 self.tree.selection_set(old[0])
             self.update_detail()
+            self.refresh_nodes()
             self.tick_scheduler(rows)
         except Exception as exc:
             self.detail.set(str(exc))
@@ -97,50 +114,110 @@ class DenseQueueDialog(tk.Toplevel):
         else:
             self.next_probe_at = 0.0
 
-    def tick_scheduler(self, rows):
+    def codes(self):
+        return node_codes(self.app.node_code, self.app.dense_node_codes)
+
+    def refresh_nodes(self):
+        codes = self.codes()
+        health = dict(self.node_results)
+        old = self.nodes.selection()
+        self.nodes.delete(*self.nodes.get_children())
+        for code in codes:
+            label = node_label(code)
+            value = health.get(code)
+            status = (f"Доступен · {value} потоков" if value is not None else
+                      "Недоступен / не разрешён" if code in health else "Не проверен")
+            self.nodes.insert("", "end", iid=label, values=(label,status))
+        if old and self.nodes.exists(old[0]):
+            self.nodes.selection_set(old[0])
+
+    def invalidate_nodes(self):
+        self.generation += 1
+        self.node_results = ()
+        self.next_probe_at = 0.0
+        self.manual_probe = True
+
+    def add_node(self):
+        code = simpledialog.askstring("Вычислительный узел", "Введите код подключения из START_SECOND_PC.bat.",
+                                      show="*", parent=self)
+        if not code or not code.strip():
+            return
+        code = code.strip()
         try:
-            generation, code, key, threads, error = self.probe_events.get_nowait()
+            label = node_label(code)
+            if label == node_label(self.app.node_code) if self.app.node_code else False:
+                messagebox.showinfo("Узел", "Основной подключённый узел изменяется во вкладке «Оборудование».", parent=self)
+                return
+            additional = [c for c in self.app.dense_node_codes if node_label(c) != label]
+            if len(node_codes(self.app.node_code, additional)) >= MAX_NODES:
+                raise ValueError(f"Не более {MAX_NODES} узлов.")
+            self.app.dense_node_codes = [*additional, code]
+            self.invalidate_nodes()
+        except Exception:
+            messagebox.showerror("Узел", "Некорректный код или превышен лимит узлов.", parent=self)
+
+    def remove_node(self):
+        selected = self.nodes.selection()
+        if not selected:
+            return
+        label = selected[0]
+        if self.app.node_code and node_label(self.app.node_code) == label:
+            messagebox.showinfo("Узел", "Отключите основной узел во вкладке «Оборудование».", parent=self)
+            return
+        self.app.dense_node_codes = [c for c in self.app.dense_node_codes if node_label(c) != label]
+        self.invalidate_nodes()
+
+    def request_probe(self):
+        self.manual_probe = True
+        self.next_probe_at = 0.0
+
+    def tick_scheduler(self, rows):
+        codes = self.codes()
+        try:
+            generation, probed_codes, key, results = self.probe_events.get_nowait()
         except Empty:
             pass
         else:
             self.probe_active = False
-            if generation == self.generation and self.auto.get() and code == self.app.node_code:
-                if error:
-                    self.node_state.set("Узел недоступен; повтор проверки через 10 с")
-                else:
-                    self.node_state.set(f"Узел доступен: {threads} потоков")
-                    row = eligible_after_probe(self.store.rows(), key, enabled=self.auto.get(),
-                                               busy=bool(self.app.research_busy()), current_code=self.app.node_code,
-                                               probed_code=code)
-                    if row is not None:
-                        self.start_row(row, automatic=True)
+            if generation == self.generation and codes == probed_codes:
+                self.node_results = results
+                ready = sum(threads is not None for _, threads in results)
+                self.node_state.set(f"Доступно узлов: {ready}/{len(codes)}" if ready else
+                                    "Нет доступных узлов; повтор проверки через 10 с")
+                dispatch = eligible_pool_dispatch(self.store.rows(), key, enabled=self.auto.get(),
+                            busy=bool(self.app.research_busy()), current_codes=codes,
+                            probed_codes=probed_codes, results=results)
+                if dispatch is not None:
+                    row, (code, threads) = dispatch
+                    self.start_row(row, automatic=True, node_code=code)
                 self.next_probe_at = time.monotonic() + 10
-        if not self.auto.get() or self.probe_active:
+                self.manual_probe = False
+        if self.probe_active:
             return
         if self.app.research_busy() or any(row["status"] == "running" for row in rows):
-            self.node_state.set("Ожидание завершения активного задания")
+            if self.auto.get():
+                self.node_state.set("Ожидание завершения активного задания")
             return
         row = next_queued(rows)
-        if row is None:
-            self.node_state.set("Нет новых заданий")
+        if not self.manual_probe and (not self.auto.get() or row is None):
+            if self.auto.get() and row is None:
+                self.node_state.set("Нет новых заданий")
             return
-        code = self.app.node_code
-        if not code:
-            self.node_state.set("Подключите второй ПК")
+        if not codes:
+            self.node_state.set("Добавьте вычислительный узел")
             return
         if time.monotonic() < self.next_probe_at:
             return
-        generation, key, events = self.generation, row["id"], self.probe_events
+        generation, key, events = self.generation, row["id"] if row else None, self.probe_events
         self.probe_active = True
-        self.node_state.set("Проверка доступности узла…")
+        self.node_state.set("Проверка доступности узлов…")
 
         def probe():
             try:
-                threads = probe_node(code)
-                events.put((generation, code, key, threads, None))
+                results = probe_pool(codes)
             except Exception:
-                # Do not log or persist the pairing code or arbitrary network messages.
-                events.put((generation, code, key, None, True))
+                results = ()
+            events.put((generation, codes, key, results))
 
         Thread(target=probe, daemon=True).start()
 
@@ -162,15 +239,22 @@ class DenseQueueDialog(tk.Toplevel):
             messagebox.showerror("Очередь",str(exc),parent=self)
 
     def start(self):
-        self.start_row(self.selected())
+        from dense_scheduler import select_node
+        codes = self.codes()
+        selected = self.nodes.selection()
+        code = next((c for c in codes if selected and node_label(c) == selected[0]), None)
+        if code is None:
+            best = select_node(self.node_results, codes)
+            code = best[0] if best else (codes[0] if codes else None)
+        self.start_row(self.selected(), node_code=code)
 
-    def start_row(self, row, automatic=False):
+    def start_row(self, row, automatic=False, node_code=None):
         from research_ui import dense_job_report
         if not row or row["status"] not in RETRYABLE:
             return
         if automatic and row["status"] != "queued":
             return
-        if self.app.research_busy() or not self.app.node_code:
+        if self.app.research_busy() or not node_code or node_code not in self.codes():
             if not automatic:
                 messagebox.showinfo("Очередь","Освободите приложение и подключите второй ПК.",parent=self)
             return
@@ -185,7 +269,8 @@ class DenseQueueDialog(tk.Toplevel):
             self.app.dense_queue_active = (self.store,claimed["id"],claimed["attempts"],claimed["job_id"])
             out = Path(claimed["result"])
             self.app.start_research("dense-send",out,["--job",row["source"],"--output",out],
-                                    dense_action="send",node_code=self.app.node_code)
+                                    dense_action="send",node_code=node_code)
+            self.app.append_log(f"Исполнитель плотного задания: {node_label(node_code)}\n")
             if self.app.process is None:
                 self.app.finish_dense_queue(1)
         except Exception as exc:

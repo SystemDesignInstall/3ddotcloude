@@ -102,6 +102,7 @@ class App(ResearchMixin):
         self.result_dir: Path | None = None
         self.dense_queue_active = None
         self.dense_queue_dialog = None
+        self.dense_node_codes = []
         self.viewer_hosts = []
         self.detecting_hardware = False
         self.opening_capture = False
