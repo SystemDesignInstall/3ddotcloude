@@ -53,12 +53,16 @@ $pyinstallerArgs = @(
     "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--console",
     "--name", "SpatialPhotoCloud",
     "--add-data", "full_viewer.html;.",
+    "--add-data", "licenses;licenses",
     "--collect-all", "pycolmap",
     "--collect-all", "PIL",
     "--collect-all", "pyopencl",
     "--collect-all", "numpy",
     "--collect-all", "rawpy",
+    "--collect-all", "laspy",
+    "--collect-all", "cv2",
     "--paths", $ProjectRoot,
+    "--paths", (Join-Path $ProjectRoot "../../../mobile/android/desktop"),
     "app.py"
 )
 Invoke-Checked $python $pyinstallerArgs
@@ -76,9 +80,13 @@ if (-not $SkipTests) {
     Invoke-Checked $executable @("--viewer-self-test")
     Invoke-Checked $executable @("--ui-smoke-test")
     Invoke-Checked $executable @("--hardware-opencl-probe", "--inventory-only")
+    $env:SPATIAL_RESEARCH_EXE = $executable
+    try { Invoke-Checked $python @("-m", "unittest", "-v", "test_research_worker") }
+    finally { Remove-Item Env:SPATIAL_RESEARCH_EXE -ErrorAction SilentlyContinue }
 }
 
 Copy-Item "WINDOWS-TEST.txt" (Join-Path $dist "SpatialPhotoCloud\README.txt") -Force
+Copy-Item "START_SECOND_PC.bat" (Split-Path -Parent $executable) -Force
 Copy-Item "README.md" (Join-Path $dist "SpatialPhotoCloud\README-SOURCE.md") -Force
 
 Write-Host "Готово: $executable" -ForegroundColor Green

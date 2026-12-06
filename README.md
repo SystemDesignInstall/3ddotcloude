@@ -51,6 +51,7 @@ treats every reconstruction engine as a swappable worker behind an adapter.
 - [Geometry model](docs/specifications/geometry-model.md) — `GeometryElement` types.
 - [Worker protocol](docs/specifications/worker-protocol.md) — process isolation and IPC.
 - [Build guide](docs/development/build.md) — Conan/CMake presets and toolchain policy.
+- [A2 mapper export import](docs/development/a2-mapper-import.md) — research desktop LAS/trajectory/control-point import; [Core integration and evaluation plan](docs/architecture/A2-mapper-integration.md).
 - [Architecture Decision Records](https://github.com/SystemDesignInstall/spatial-rfcs/tree/main/adr) — ADR-001..ADR-037 in the governance repo.
 - [Architecture Constitution](https://github.com/SystemDesignInstall/spatial-rfcs/blob/main/CONSTITUTION.md) — supreme governing document.
 
@@ -110,3 +111,11 @@ surface changes, RFC/ADR structure, domain types, worker isolation, architecture
 debt, dependencies and schemas. The Constitution check verifies that a cited
 RFC exists and is ratified; Architecture Review must still assess its scope.
 See `.github/workflows/ci.yml` and the build guide.
+
+## Android capture preview
+
+[`mobile/android`](mobile/android/README_RU.md) contains an isolated ARCore Raw Depth
+capture client: colored point-cloud preview, PLY export, immutable per-frame
+recording, and a desktop ZIP validator/recovery tool. It does not change Core
+contracts or claim native Scene/CAS registration. Physical-device validation and
+metric accuracy assessment remain required.

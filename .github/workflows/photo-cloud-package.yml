@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'python/research/photo_to_cloud/**'
+      - 'mobile/android/desktop/**'
       - '.github/workflows/photo-cloud-package.yml'
 
 permissions:
@@ -38,7 +39,7 @@ jobs:
       - name: Build standalone application
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --console --name SpatialPhotoCloud --add-data "python/research/photo_to_cloud/full_viewer.html:." --collect-all pycolmap --collect-all PIL --collect-all pyopencl --collect-all numpy --collect-all rawpy --paths python/research/photo_to_cloud python/research/photo_to_cloud/app.py
+          python -m PyInstaller --noconfirm --clean --onedir --console --name SpatialPhotoCloud --add-data "python/research/photo_to_cloud/full_viewer.html:." --add-data "python/research/photo_to_cloud/licenses:licenses" --collect-all pycolmap --collect-all PIL --collect-all pyopencl --collect-all numpy --collect-all rawpy --collect-all laspy --collect-all cv2 --paths python/research/photo_to_cloud --paths mobile/android/desktop python/research/photo_to_cloud/app.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check application and window
         shell: pwsh
@@ -50,6 +51,13 @@ jobs:
           & .\dist\SpatialPhotoCloud\SpatialPhotoCloud.exe --ui-smoke-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\dist\SpatialPhotoCloud\SpatialPhotoCloud.exe --hardware-opencl-probe --inventory-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test frozen research workers
+        shell: pwsh
+        working-directory: python/research/photo_to_cloud
+        run: |
+          $env:SPATIAL_RESEARCH_EXE = Join-Path $env:GITHUB_WORKSPACE 'dist/SpatialPhotoCloud/SpatialPhotoCloud.exe'
+          python -m unittest -v test_research_worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install verified external OpenMVS for testing
         run: python python/research/photo_to_cloud/openmvs_install.py --destination "${{ runner.temp }}/openmvs-test"
@@ -63,7 +71,7 @@ jobs:
           $file = Join-Path $env:RUNNER_TEMP 'canon-sample.CR2'
           Invoke-WebRequest -Uri 'https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1/Canon-5D-Mark-IV.CR2' -OutFile $file
           if ((Get-FileHash -Algorithm SHA256 $file).Hash -ne '02B23F9CC6DC4C99FB39AA4D1F65AC227804D06461AC1BD0F842AA2F3BEB8FE4') { throw 'Unexpected CR2 fixture checksum' }
-      - name: Run packaged cancellation and dense reconstruction
+      - name: Run packaged photo-to-GLB and cancellation tests
         run: >-
           python python/research/photo_to_cloud/test_packaged.py
           --executable "${{ github.workspace }}/dist/SpatialPhotoCloud/SpatialPhotoCloud.exe"
@@ -76,11 +84,34 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item python/research/photo_to_cloud/WINDOWS-TEST.txt dist/SpatialPhotoCloud/README.txt
+          Copy-Item python/research/photo_to_cloud/START_SECOND_PC.bat dist/SpatialPhotoCloud/
           Copy-Item -Recurse "$env:RUNNER_TEMP/photo-cloud-images" dist/SpatialPhotoCloud/test-photos
       - name: Publish test artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SpatialPhotoCloud-Windows-AMD-experiment
+          name: SpatialPhotoCloud-Windows-x64
           path: dist/SpatialPhotoCloud/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Fetch the openMVG sample photos for comparison
+        uses: actions/checkout@v4
+        with:
+          repository: openMVG/ImageDataset_SceauxCastle
+          ref: fde7f5faba555e3c54700477c304488613346a19
+          path: profile-benchmark-photos
+          persist-credentials: false
+      - name: Compare profiles on real photographs
+        run: >-
+          python python/research/photo_to_cloud/test_packaged.py
+          --executable "${{ github.workspace }}/dist/SpatialPhotoCloud/SpatialPhotoCloud.exe"
+          --openmvs "${{ runner.temp }}/openmvs-test"
+          --benchmark-images "${{ github.workspace }}/profile-benchmark-photos/images"
+          --output "${{ runner.temp }}/photo-cloud-benchmark"
+
+      - name: Publish measured profile comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpatialPhotoCloud-Benchmark
+          path: ${{ runner.temp }}/photo-cloud-benchmark/comparison/
           if-no-files-found: error
           retention-days: 14
