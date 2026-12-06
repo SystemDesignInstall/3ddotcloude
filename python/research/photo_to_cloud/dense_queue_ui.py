@@ -82,6 +82,7 @@ class DenseQueueDialog(tk.Toplevel):
         try:
             for key, status in self.executor.poll():
                 self.on_finished(status)
+            self.app.sync_job_buttons()
             old = self.tree.selection()
             self.tree.delete(*self.tree.get_children())
             rows = self.store.rows()
@@ -281,6 +282,7 @@ class DenseQueueDialog(tk.Toplevel):
             return
         try:
             self.executor.start(row,node_code)
+            self.app.sync_job_buttons()
             self.app.append_log(f"Исполнитель плотного задания: {node_label(node_code)}\n")
         except Exception as exc:
             self.pause_auto("Не удалось запустить задание")

@@ -59,7 +59,11 @@ class DenseExecutor:
             # A successfully published result is valid even if cancellation arrived too late.
             status = ("succeeded" if report and report["job_id"] == row["job_id"] else
                       "cancelled" if code == 130 or entry["cancelled"] else "failed")
-            self.store.finish(key,row["attempts"],status,None if status=="succeeded" else "See attempt log")
+            try:
+                self.store.finish(key,row["attempts"],status,None if status=="succeeded" else "See attempt log")
+            except ValueError:
+                # Another instance explicitly recovered this attempt. Never overwrite its state.
+                status = "failed"
             entry["log"].close()
             entry["temp"].cleanup()
             del self.active[key]

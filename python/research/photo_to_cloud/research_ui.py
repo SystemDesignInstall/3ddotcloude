@@ -108,6 +108,10 @@ class ResearchMixin:
     def research_busy(self):
         return self.process or self.installing or self.detecting_hardware
 
+    def dense_queue_running(self):
+        dialog = getattr(self, "dense_queue_dialog", None)
+        return bool(dialog is not None and dialog.winfo_exists() and dialog.executor.active)
+
     def research_destination(self, operation):
         parent = filedialog.askdirectory(title='Папка для нового результата', parent=self.root)
         return Path(parent)/f'{operation}-{uuid.uuid4().hex}' if parent else None
@@ -331,7 +335,7 @@ class ResearchMixin:
                                 '--quality', 'detail' if detail else 'fast'], dense_action='create')
 
     def send_dense_job(self):
-        if self.research_busy():
+        if self.research_busy() or self.dense_queue_running():
             return
         if not self.node_code:
             messagebox.showinfo('Второй ПК', 'Подключите узел во вкладке «Оборудование». На узле запустите START_SECOND_PC.bat с параметром --dense-openmvs-dir и путём к OpenMVS.', parent=self.root)

@@ -222,7 +222,8 @@ class App(ResearchMixin):
             job_button(cloud_actions, "Отправить плотное задание…", self.send_dense_job),
         )):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
-        job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue).pack(anchor="w", pady=4)
+        self.queue_button = job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue)
+        self.queue_button.pack(anchor="w", pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
                   wraplength=650).pack(anchor="w", pady=(8, 0))
 
@@ -283,7 +284,8 @@ class App(ResearchMixin):
         busy = bool(self.research_busy())
         for button in self.job_buttons:
             platform_blocked = os.name != "nt" and button in (self.install_button, self.install_cl_button)
-            desired = "disabled" if busy or platform_blocked else "normal"
+            queue_blocked = self.dense_queue_running() and button is not self.queue_button
+            desired = "disabled" if busy or platform_blocked or queue_blocked else "normal"
             if str(button.cget("state")) != desired:
                 button.configure(state=desired)
 
@@ -451,7 +453,7 @@ class App(ResearchMixin):
         self.log.configure(state="disabled")
 
     def start(self, *, model: bool = False) -> None:
-        if self.process or self.installing or self.detecting_hardware:
+        if self.research_busy() or self.dense_queue_running():
             return
         if not self.images.get().strip() or not self.destination.get().strip():
             messagebox.showerror("Не выбраны папки", "Выберите папку с фотографиями и папку результата.")
