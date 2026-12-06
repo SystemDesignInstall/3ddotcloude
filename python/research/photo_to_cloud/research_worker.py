@@ -70,6 +70,7 @@ def main(argv=None):
     automatic.add_argument('--translation-limit', required=True, type=float)
     automatic.add_argument('--rotation-limit-deg', required=True, type=float)
     automatic.add_argument('--allow-bridges', action='store_true')
+    automatic.add_argument('--optimize', action='store_true')
     cleanup = sub.add_parser('clean')
     cleanup.add_argument('source', type=Path)
     cleanup.add_argument('output', type=Path)

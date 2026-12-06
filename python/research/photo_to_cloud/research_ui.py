@@ -193,12 +193,17 @@ class ResearchMixin:
         weak = messagebox.askyesnocancel('Связи без замкнутого цикла','Разрешить связи без независимого цикла?\nДа: допускается цепочка сканов, нужна ручная проверка.\nНет: только граф без мостов.',parent=self.root)
         if weak is None:
             return
+        optimize = messagebox.askyesnocancel('Уточнение графа', 'Оптимизировать уже согласованный граф SE3?\nДа: ограниченное уточнение всех положений, опорный скан фиксирован.\nНет: оставить исходные преобразования.', parent=self.root)
+        if optimize is None:
+            return
         out = self.research_destination('auto-sessions')
         if out is not None:
             args = [out,*clouds,'--distance',distance,'--min-overlap',fraction,
                     '--translation-limit',translation,'--rotation-limit-deg',rotation]
             if weak:
                 args.append('--allow-bridges')
+            if optimize:
+                args.append('--optimize')
             self.start_research('auto-sessions',out,args)
 
     def cleanup_scan(self):

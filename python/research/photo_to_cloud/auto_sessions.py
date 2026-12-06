@@ -41,9 +41,11 @@ def write_json(path, data):
 
 
 def discover(clouds, output, *, distance, min_overlap, translation_limit,
-             rotation_limit_deg, allow_bridges=False, trials=1000,
+             rotation_limit_deg, allow_bridges=False, optimize=False, trials=1000,
              point_limit=5000000, total_limit=20000000):
     """First cloud is anchor. Every pair is attempted; no conflicting edge is discarded."""
+    if type(optimize) is not bool:
+        raise ValueError('optimize must be boolean')
     if not 2 <= len(clouds) <= 8:
         raise ValueError('Select 2 to 8 clouds')
     if (not np.isfinite([distance, min_overlap, translation_limit, rotation_limit_deg]).all()
@@ -96,6 +98,7 @@ def discover(clouds, output, *, distance, min_overlap, translation_limit,
     manifest = output/'sessions.json'
     write_json(manifest,dict(schema='spatial.research.session-graph-input.v1',
                clouds={n:str(path) for n,path in by_id.items()},anchor=nodes[0],constraints=constraints,
+               optimize=optimize,
                tolerances=dict(translation_limit=translation_limit,rotation_limit_deg=rotation_limit_deg,
                                log_scale_limit=1e-8)))
     graph = plan(manifest,output/'proposed_graph.json')
@@ -110,7 +113,8 @@ def discover(clouds, output, *, distance, min_overlap, translation_limit,
                 anchor=nodes[0],attempted_pairs=len(attempts),accepted_pairs=len(constraints),
                 rejected_pairs=len(attempts)-len(constraints),bridge_edges=weak,
                 independent_cycles=graph['independent_cycles'],merged_points=result['merged_points'],
+                optimization=graph['optimization'],
                 output_sha256=result['output_sha256'],
                 limitations=['Common scale required, no metric calibration',
-                             'No global optimization or independent geometry validation',
+                             'Optional local SE3 refinement, no independent geometry validation',
                              'Repeated structures or different sampling can cause false matches or rejection'])

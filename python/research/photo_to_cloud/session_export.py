@@ -117,12 +117,13 @@ def export_sessions(manifest, output, *, distance, min_overlap, point_limit=5000
                   anchor=graph['anchor'], cloud_sha256=hashes, manifest_sha256=graph['manifest_sha256'],
                   graph_sha256=digest(graph_file), output_sha256=digest(target),
                   independent_cycles=graph['independent_cycles'], session_ranges=offsets,
+                  optimization=graph['optimization'],
                   merged_points=cursor, distance_anchor_units=distance, minimum_overlap=min_overlap,
                   edge_geometry_checks=checks, sample_limit=sample_limit, seed=42,
                   point_limit=point_limit,total_limit=total_limit,
                   numpy=np.__version__, scipy=scipy.__version__,
-                  limitations=['No global optimization or independent metric validation',
-                               'Graph constraints supplied by operator; no automatic pair discovery',
+                  limitations=['Optional local SE3 refinement is not independent metric validation',
+                               'Export uses manifest constraints; pair discovery is a separate step',
                                'Tree or bridge edges lack independent cycle evidence',
                                'No deduplication; arbitrary directional attributes not transformed'])
     pending = output/'report.json.tmp'

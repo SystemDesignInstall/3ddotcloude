@@ -105,10 +105,11 @@ class ResearchWorkerTests(unittest.TestCase):
         paths, sets = fixture(self.root)
         out = self.root/'auto session result'
         self.invoke('auto-sessions',out,*paths,'--distance','.001','--min-overlap','.7',
-                    '--translation-limit','.001','--rotation-limit-deg','.01')
+                    '--translation-limit','.001','--rotation-limit-deg','.01','--optimize')
         report = json.loads((out/'merge'/'report.json').read_text())
         self.assertEqual(report['merged_points'],2400)
         self.assertEqual(report['independent_cycles'],1)
+        self.assertIn(report['optimization']['status'],('unchanged','refined'))
         data,_,_=read_ply(out/'merge'/'merged.ply',3000)
         np.testing.assert_allclose(xyz(data),np.concatenate(sets),atol=1e-10)
 

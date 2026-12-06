@@ -57,6 +57,21 @@ class GraphTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'similarity'):
             self.solve(edges)
 
+    def test_opt_in_refinement(self):
+        from test_graph_optimize import transform
+        edges=[dict(source=a,target=b,matrix=m.tolist()) for a,b,m in
+               [('B','A',transform(1)),('C','A',transform(2)),('C','B',transform(1.03,.15))]]
+        opts=dict(translation_limit=.1,rotation_limit_deg=1.,log_scale_limit=1e-6)
+        result=solve(['A','B','C'],edges,'A',optimize=True,**opts)
+        self.assertEqual(result['optimization']['status'],'refined')
+        self.assertLess(result['optimization']['weighted_squared_residual_after'],
+                        result['optimization']['weighted_squared_residual_before'])
+        np.testing.assert_array_equal(result['node_to_anchor']['A'],np.eye(4))
+        self.assertTrue(all(c['passed'] for c in result['constraints']))
+        edges[2]['matrix'][0][3]+=10
+        with self.assertRaisesRegex(ValueError,'Inconsistent'):
+            solve(['A','B','C'],edges,'A',optimize=True,**opts)
+
     def test_manifest_hash_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
