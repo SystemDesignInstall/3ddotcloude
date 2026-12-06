@@ -251,6 +251,13 @@ def main(argv=None):
         staged.add_argument("--cancel-file", type=Path)
         if action == "fuse":
             staged.add_argument("--checkpoint", type=Path, required=True)
+    compare = actions.add_parser("compare")
+    compare.add_argument("--job", type=Path, required=True)
+    compare.add_argument("--reference", type=Path, required=True)
+    compare.add_argument("--candidate", type=Path, required=True)
+    compare.add_argument("--output", type=Path, required=True)
+    compare.add_argument("--relative-tolerance", type=float, default=.01)
+    compare.add_argument("--min-overlap", type=float, default=.95)
     send = actions.add_parser("send")
     send.add_argument("--job", type=Path, required=True)
     send.add_argument("--output", type=Path, required=True)
@@ -270,6 +277,10 @@ def main(argv=None):
             from depth_checkpoint import run_checkpoint
             report = run_checkpoint(args.job, args.output, args.openmvs_dir, args.threads,
                                     args.cancel_file, checkpoint=getattr(args,"checkpoint",None))
+        elif args.action == "compare":
+            from dense_comparison import compare_results
+            report = compare_results(args.job,args.reference,args.candidate,args.output,
+                                     relative_tolerance=args.relative_tolerance,min_overlap=args.min_overlap)
         elif args.action in ("send", "health"):
             from lan_features import Pairing
             from lan_dense import capability, submit
@@ -281,7 +292,7 @@ def main(argv=None):
         else:
             report = verify_result(args.job, args.result)
         print(json.dumps({k:v for k,v in report.items() if k not in ("files", "maps", "camera_ids")}, ensure_ascii=False, indent=2), flush=True)
-        return 0
+        return 2 if args.action == "compare" and not report["passed"] else 0
     except ReconstructionCancelled:
         return 130
     except Exception as exc:

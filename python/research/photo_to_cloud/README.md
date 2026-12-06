@@ -533,3 +533,13 @@ SpatialPhotoCloud.exe --dense-job fuse --job D:/job --checkpoint D:/depth --outp
 Совместимость DLL и численное равенство с монолитным расчётом ещё не доказаны.
 Исходники OpenMVS: v2.4.0 apps/DensifyPointCloud/DensifyPointCloud.cpp,
 libs/MVS/SceneDensify.cpp, libs/MVS/DepthMap.cpp, libs/MVS/Interface.h.
+
+
+Проверка геометрической согласованности staged vs monolithic (до 5 млн точек
+на облако, до 100 тыс. исходных точек на направление, без ICP и масштабирования):
+SpatialPhotoCloud.exe --dense-job compare --job D:/job --reference D:/normal --candidate D:/fused --output D:/qc
+Выход comparison.json: двустороннее покрытие, медиана, p95 и RMSE ближайших
+соседей. По умолчанию допуск 1% робастной диагонали опорного облака, покрытие
+не менее 95% в обе стороны. Код 2 — сравнение выполнено, критерий не пройден;
+JSON сохраняется. Это экспериментальная согласованность, не точность в метрах.
+Порог применяется к синтетическому Windows-тесту, не к пользовательским данным.

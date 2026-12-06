@@ -301,6 +301,16 @@ if __name__ == "__main__":
         if staged["depth_map_count"] < 3 or staged["point_count"] < 100:
             raise RuntimeError("Staged dense reconstruction did not yield a usable test cloud")
         print(f"Depth checkpoint: monolithic {baseline['point_count']} points, staged {staged['point_count']} points",flush=True)
+        comparison = args.output/"depth-comparison"
+        result = subprocess.run([str(args.executable),"--dense-job","compare","--job",str(portable_job),
+                                 "--reference",str(portable_result),"--candidate",str(fused),
+                                 "--output",str(comparison)],check=False,timeout=180)
+        if result.returncode not in (0,2):
+            raise RuntimeError("Dense comparison failed to produce valid metrics")
+        qc = json.loads((comparison/"comparison.json").read_text(encoding="utf-8"))
+        print("Depth checkpoint geometry QC: "+json.dumps(qc,ensure_ascii=True),flush=True)
+        if not qc["passed"]:
+            raise RuntimeError("Depth checkpoint agreement below experimental 95% threshold")
         with running_node([str(args.executable)], lan_root, "dense-offload", dense_engine=args.openmvs) as (_, _, code):
             env = os.environ.copy()
             env[PAIRING_ENV] = code
