@@ -53,7 +53,11 @@ def acceptance(engine, root):
     images = root/"images"
     generate(images)
     baseline_dir = root/"monolithic"
-    baseline_report = reconstruct(images,baseline_dir,"dense-cpu",4,engine)
+    # This first reconstruction supplies the shared calibrated workspace only.
+    # Its densifier defaults are not the timed comparison baseline.
+    seed_started = time.monotonic()
+    reconstruct(images,baseline_dir,"dense-cpu",4,engine)
+    seed_seconds = round(time.monotonic()-seed_started,3)
     workspace = baseline_dir/"dense_workspace"
     ids = camera_ids(workspace)
     ordered = sorted(ids)
@@ -76,6 +80,18 @@ def acceptance(engine, root):
             raise ValueError("Missing native scene")
         return work,scene
 
+    # Fresh monolithic reference with the same workspace, native build,
+    # profile, postprocessing, geometric iterations and total CPU threads.
+    mono_started = time.monotonic()
+    mono_dir, mono_scene = prepare("reference")
+    mono_prepare_seconds = round(time.monotonic()-mono_started,3)
+    mono_seconds, mono_log = execute([densifier,"-i",mono_scene,"-o",mono_dir/"dense.mvs",
+        "--max-threads","4",*common,"--fusion-mode","0","--geometric-iters","2"],
+        mono_dir,mono_dir/"dense.log")
+    if "Spatial cached initial depth-map:" in mono_log:
+        raise ValueError("Fresh monolithic baseline reused an initial depth map")
+    mono_wall_seconds = round(time.monotonic()-mono_started,3)
+
     def shard(index):
         group = groups[index]
         work,scene = prepare(f"shard-{index}")
@@ -92,7 +108,10 @@ def acceptance(engine, root):
     with ThreadPoolExecutor(max_workers=2) as pool:
         shards = list(pool.map(shard,range(2)))
     parallel_seconds = round(time.monotonic()-started,3)
+    coordinator_started = time.monotonic()
     fused_dir,scene = prepare("coordinator")
+    coordinator_prepare_seconds = round(time.monotonic()-coordinator_started,3)
+    copy_started = time.monotonic()
     maps = {}
     for entries,_ in shards:
         for key,(path,metadata,digest) in entries.items():
@@ -106,11 +125,13 @@ def acceptance(engine, root):
             maps[key] = {"size":digest["size"],"sha256":digest["sha256"]}
     if set(maps) != ids:
         raise ValueError("Global initial depth barrier not satisfied")
+    copy_seconds = round(time.monotonic()-copy_started,3)
     elapsed,log = execute([densifier,"-i",scene,"-o",fused_dir/"dense.mvs","--max-threads","4",*common,
                          "--fusion-mode","0","--geometric-iters","2"],fused_dir,fused_dir/"fusion.log")
     reused = validate_reuse(native_reuse_log(fused_dir),ids)
     collect_maps(fused_dir,ids,ids)
-    qc = compare_points(read_dense_xyz(baseline_dir/"dense.ply"),read_dense_xyz(fused_dir/"dense.ply"))
+    distributed_wall_seconds = round(time.monotonic()-started,3)
+    qc = compare_points(read_dense_xyz(mono_dir/"dense.ply"),read_dense_xyz(fused_dir/"dense.ply"))
 
     # Wrong camera IDs and unsupported geometric sharding must fail natively.
     invalid_dir,invalid_scene = prepare("negative")
@@ -124,7 +145,19 @@ def acceptance(engine, root):
               "environment":"two isolated processes on one machine; not LAN",
               "camera_groups":groups,"cached_initial_camera_ids":sorted(reused),
               "initial_map_bytes":sum(entry["size"] for entry in maps.values()),
-              "baseline_dense_seconds":baseline_report["densify_seconds"],
+              "shared_workspace_generation_seconds_excluded":seed_seconds,
+              "baseline_dense_seconds":mono_seconds,
+              "baseline_preparation_seconds":mono_prepare_seconds,
+              "baseline_wall_seconds":mono_wall_seconds,
+              "coordinator_preparation_seconds":coordinator_prepare_seconds,
+              "local_map_copy_and_validation_seconds":copy_seconds,
+              "distributed_wall_seconds_before_qc":distributed_wall_seconds,
+              "comparison_settings":{"total_worker_threads":4,"reference_threads":4,
+                                     "coordinator_threads":4,"geometric_iterations":2,
+                                     "postprocess_dmaps":0,"max_resolution":1280},
+              "local_wall_speed_ratio":(round(mono_wall_seconds/distributed_wall_seconds,6)
+                                        if distributed_wall_seconds>0 else None),
+              "speed_ratio_scope":"same runner, local storage, includes preparation and map collection, excludes QC and shared workspace generation; not LAN speedup",
               "shard_native_seconds":[seconds for _,seconds in shards],
               "parallel_wall_seconds_including_preparation":parallel_seconds,
               "global_refinement_and_fusion_seconds":elapsed,

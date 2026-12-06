@@ -34,3 +34,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: call python\research\photo_to_cloud\start-windows.bat --check
+
+      - name: Install optional Open3D research engine
+        if: matrix.python == '3.12'
+        run: python -m pip install open3d==0.19.0
+      - name: Native Open3D statistical cleanup smoke test
+        if: matrix.python == '3.12'
+        working-directory: python/research/photo_to_cloud
+        run: |
+          python -c "import open3d; assert open3d.__version__ == '0.19.0'"
+          python -m unittest test_open3d_cleanup.StatisticalCleanupTests.test_native_removes_isolated_outlier -v
+          python -m unittest test_open3d_bridge.BridgeTests.test_native_external_worker -v

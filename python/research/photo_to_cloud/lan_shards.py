@@ -8,8 +8,7 @@ from threading import Event, Thread
 
 from lan_features import NodeClient, NodeError, copy_bytes
 from lan_dense import archive_files, unpack, MAX_ARCHIVE, REQUEST_TIMEOUT
-from initial_depth_shards import (validate_plan, shard_record, copy_maps, run_shard,
-                                  safe_directory)
+from initial_depth_shards import validate_plan, run_shard, verify_shard
 from portable_dense import (canonical, read_job, load_manifest, workspace_files,
                             new_destination, publish_directory)
 
@@ -92,18 +91,9 @@ def submit_shard(job, plan_dir, index, output, pairing, check=lambda:None):
         check()
         received = root/"received"
         unpack(response,received,"shard-result",check)
-        report = load_manifest(received/"shard.json")
-        maps,elapsed = report.get("maps"),report.get("elapsed_seconds")
-        if (not isinstance(maps,dict) or type(elapsed) not in (int,float)
-                or not 0 <= elapsed < float("inf") or report != shard_record(plan,index,maps,elapsed)):
-            raise ValueError("Remote shard does not match assignment")
-        stage = root/"verified"
-        stage.mkdir()
-        copy_maps(received/"maps",stage/"maps",set(plan["shards"][index]["camera_ids"]),
-                  set(plan["camera_ids"]),check,maps)
-        (stage/"shard.json").write_bytes(canonical(report))
+        report = verify_shard(plan,received,index,check)
         check()
-        publish_directory(stage,dest)
+        publish_directory(received,dest)
     return report
 
 
@@ -183,7 +173,7 @@ def serve_shard(handler, *, cached=False):
                     cache.clear()
                 raise
             response = root/"response.zip"
-            report = load_manifest(result/"shard.json")
+            report = verify_shard(plan,result,index,check)
             paths = [("shard.json",result/"shard.json")]
             paths.extend(("maps/"+name,result/"maps"/name) for name in report["maps"])
             archive_files(response,paths,check)

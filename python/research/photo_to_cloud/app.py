@@ -107,6 +107,8 @@ class App(ResearchMixin):
         self.detecting_hardware = False
         self.opening_capture = False
         self.node_code = ""
+        from engine_preferences import load as load_engine_preferences
+        self.engine_paths = load_engine_preferences()
         self.node_status = tk.StringVar(value="Только основной ПК")
         self.images = tk.StringVar()
         self.destination = tk.StringVar()
@@ -174,6 +176,7 @@ class App(ResearchMixin):
         self.mode_combo.pack(fill="x")
         self.cloud_start_button = job_button(photo, "Построить только облако", self.start)
         self.cloud_start_button.pack(anchor="w", pady=(8, 2))
+        job_button(photo, "Повторить плотный расчёт — COLMAP HIP…", self.replay_hip_dense).pack(anchor="w", pady=(3, 2))
         ttk.Checkbutton(photo, text="Повторно использовать SIFT и сопоставления CPU (локальный кэш)",
                         variable=self.reuse_features).pack(anchor="w", pady=(4, 0))
         ttk.Checkbutton(photo, text="Последовательные кадры (CPU, эксперимент; имена в порядке съёмки)",
@@ -220,12 +223,16 @@ class App(ResearchMixin):
             job_button(cloud_actions, "Проект из PLY…", self.export_session_project),
             job_button(cloud_actions, "Подготовить плотное задание…", self.prepare_dense_job),
             job_button(cloud_actions, "Отправить плотное задание…", self.send_dense_job),
+            job_button(cloud_actions, "Оптимизировать GLB…", self.optimize_glb),
+            job_button(cloud_actions, "Экспорт LAS/LAZ → COPC…", self.export_copc),
+            job_button(cloud_actions, "Статистическая очистка — Open3D…", self.statistical_cleanup_scan),
         )):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
         self.queue_button = job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue)
         self.queue_button.pack(anchor="w", pady=4)
         self.distributed_button = job_button(clouds, "Распределённое плотное облако (эксперимент)…", self.start_distributed_depth)
         self.distributed_button.pack(anchor="w", pady=4)
+        job_button(clouds, "Возобновляемый распределённый расчёт…", self.start_resumable_depth).pack(anchor="w", pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
                   wraplength=650).pack(anchor="w", pady=(8, 0))
 
@@ -248,6 +255,7 @@ class App(ResearchMixin):
         node_row.pack(fill="x", pady=(6, 0))
         job_button(node_row, "Подключить второй ПК…", self.configure_node).pack(side="left")
         ttk.Label(node_row, textvariable=self.node_status, wraplength=330).pack(side="left", padx=8)
+        ttk.Button(hardware, text="Ресурсы вычислительных узлов…", command=self.show_node_resources).pack(anchor="w", pady=(6, 0))
         self.path_row(hardware, "Папка OpenMVS (плотное облако и текстурирование)", self.openmvs, self.choose_openmvs)
         install_row = ttk.Frame(hardware)
         install_row.pack(fill="x", pady=(3, 0))
@@ -260,6 +268,7 @@ class App(ResearchMixin):
         self.install_cl_button = job_button(cl_row, "Установить COLMAP-CL для AMD", self.install_colmap_cl)
         self.install_cl_button.pack(side="left")
         ttk.Label(cl_row, text="Внешний экспериментальный движок", wraplength=350).pack(side="left", padx=8)
+        job_button(hardware, "Внешние движки HIP / GLB / COPC…", self.show_external_engines).pack(anchor="w", pady=(6, 0))
 
         # The result, cancellation and diagnostics never disappear when changing tabs.
         actions = ttk.Frame(frame)
@@ -993,7 +1002,8 @@ class App(ResearchMixin):
         if self.process and self.cancel_file is not None:
             try:
                 self.cancel_requested = True
-                if self.current_task in ("research-dense-create", "research-dense-send", "research-distributed-depth"):
+                if self.current_task in ("research-dense-create", "research-dense-send", "research-hip-replay",
+                                         "research-optimize-glb", "research-export-copc", "research-clean-statistical", "research-distributed-depth"):
                     self.cancel_file.write_text("cancel\n", encoding="ascii")
                 elif self.current_task and self.current_task.startswith("research-"):
                     # Research workers write only to new output directories.

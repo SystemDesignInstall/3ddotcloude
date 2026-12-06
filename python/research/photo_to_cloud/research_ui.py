@@ -186,6 +186,7 @@ class DistributedSettingsDialog(simpledialog.Dialog):
         row.pack(fill="x",pady=4)
         ttk.Button(row,text="Добавить код…",command=self.add_node).pack(side="left")
         ttk.Button(row,text="Удалить выбранные",command=self.remove_nodes).pack(side="left",padx=5)
+        ttk.Button(row,text="Ресурсы узлов…",command=self.show_resources).pack(side="left")
         row = ttk.Frame(master)
         row.pack(fill="x",pady=4)
         self.local_threads = tk.StringVar(master,value=str(self.default_threads))
@@ -195,6 +196,17 @@ class DistributedSettingsDialog(simpledialog.Dialog):
         ttk.Label(row,text="Камер в пакете").pack(side="left",padx=(8,0))
         ttk.Spinbox(row,from_=1,to=1024,width=6,textvariable=self.batch).pack(side="left",padx=4)
         return self.nodes
+
+    def show_resources(self):
+        from resource_monitor import ResourceMonitor
+        try:
+            threads = int(self.local_threads.get())
+            if not 1<=threads<=64:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Ресурсы","Укажите 1–64 потока CPU.",parent=self)
+            return
+        ResourceMonitor(self,self.codes,threads)
 
     def refresh_nodes(self,selected):
         from lan_features import Pairing
@@ -260,6 +272,56 @@ class DistributedSettingsDialog(simpledialog.Dialog):
 
 
 class ResearchMixin:
+    def start_distributed_depth(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        # The stock OpenMVS path is intentionally not reused or overwritten.
+        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
+        settings = DistributedSettingsDialog(self.root,codes,self.threads.get()).result
+        if settings is None:
+            return
+        job,engine,threads,batch,selected,source_mode,quality = settings
+        out = self.research_destination('distributed-depth')
+        if out is not None:
+            source_args = ['--images',job,'--quality',quality] if source_mode == 'photos' else ['--job',job]
+            self.start_research('distributed-depth',out,
+                [*source_args,'--output',out,'--openmvs-dir',engine,
+                 '--threads',threads,'--batch-size',batch],shard_codes=selected)
+
+    def start_resumable_depth(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
+        settings = DistributedSettingsDialog(self.root,codes,self.threads.get()).result
+        if settings is None:
+            return
+        job,engine,threads,batch,selected,source_mode,quality = settings
+        if not messagebox.askyesno('Контрольные результаты',
+                'Выберите отдельную папку для хранения готовых пакетов. '
+                'Она сохраняется после завершения и может занимать много места. '
+                'Для продолжения выберите ту же папку, исходные фото или задание, качество и размер пакета.',parent=self.root):
+            return
+        resume = filedialog.askdirectory(title='Папка контрольных результатов',parent=self.root)
+        if not resume:
+            return
+        out = self.research_destination('distributed-depth')
+        if out is not None:
+            self.start_research('distributed-depth',out,
+                [*(['--images',job,'--quality',quality] if source_mode == 'photos' else ['--job',job]),'--output',out,'--openmvs-dir',engine,
+                 '--threads',threads,'--batch-size',batch,'--resume-dir',resume],shard_codes=selected)
+
+    def show_node_resources(self):
+        from resource_monitor import ResourceMonitor
+        try:
+            threads = int(self.threads.get())
+            if not 1<=threads<=64:
+                raise ValueError
+        except (ValueError,TypeError):
+            messagebox.showerror("Ресурсы","Укажите 1–64 потока CPU.",parent=self.root)
+            return
+        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
+        ResourceMonitor(self.root,codes,threads)
+
     def research_busy(self):
         return self.process or self.installing or self.detecting_hardware
 
@@ -473,6 +535,164 @@ class ResearchMixin:
         if dialog is not None and dialog.winfo_exists():
             dialog.on_finished(status)
 
+    def select_research_engine(self, key, title):
+        from engine_preferences import native_path, save
+        paths = getattr(self, 'engine_paths', {})
+        previous = native_path(paths.get(key), preserve_path=key == 'open3d_python')
+        options = {}
+        if previous is not None:
+            options = {'initialdir': str(previous.parent), 'initialfile': previous.name}
+        value = filedialog.askopenfilename(parent=self.root, title=title,
+            filetypes=[('Программа', '*.exe'), ('Все файлы', '*')], **options)
+        if not value:
+            return None
+        selected = native_path(value, preserve_path=key == 'open3d_python')
+        if selected is None:
+            messagebox.showerror('Движок не найден', 'Выберите существующий исполняемый файл, не скрипт.', parent=self.root)
+            return None
+        paths[key] = str(selected)
+        self.engine_paths = paths
+        try:
+            save(paths)
+        except (OSError, ValueError):
+            messagebox.showwarning('Настройки', 'Не удалось сохранить путь. Он доступен до закрытия приложения.', parent=self.root)
+        return str(selected)
+
+    def show_external_engines(self):
+        from engine_preferences import LABELS, inventory
+        paths = getattr(self, 'engine_paths', {})
+        dialog = tk.Toplevel(self.root)
+        dialog.title('Внешние движки')
+        dialog.transient(self.root)
+        panel = ttk.Frame(dialog, padding=12)
+        panel.pack(fill='both', expand=True)
+        ttk.Label(panel, text='Проверяется наличие файла, а не совместимость или GPU.', wraplength=500).pack(anchor='w')
+        for key, label in LABELS.items():
+            row = ttk.Frame(panel)
+            row.pack(fill='x', pady=5)
+            ttk.Label(row, text=label, width=17).pack(side='left')
+            status = tk.StringVar()
+            def refresh(k=key, v=status):
+                item = inventory(getattr(self, 'engine_paths', {}))[k]
+                v.set(('Файл найден: ' if item['available'] else 'Не найден: ' if item['configured'] else 'Не выбран') + item['path'])
+            def choose(k=key, name=label, update=refresh):
+                self.select_research_engine(k, name)
+                update()
+            ttk.Label(row, textvariable=status, wraplength=340).pack(side='left', fill='x', expand=True)
+            ttk.Button(row, text='Выбрать…', command=choose).pack(side='right')
+            refresh()
+        ttk.Button(panel, text='Закрыть', command=dialog.destroy).pack(anchor='e', pady=(8,0))
+        dialog.grab_set()
+        dialog.wait_window()
+
+    def export_visual_derivative(self, operation):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        glb = operation == 'optimize-glb'
+        source = filedialog.askopenfilename(parent=self.root,
+            title='Исходная модель GLB' if glb else 'Исходное облако LAS 1.4 / LAZ',
+            filetypes=[('GLB', '*.glb')] if glb else [('LAS / LAZ', '*.las *.laz')])
+        if not source:
+            return
+        engine = self.select_research_engine('gltfpack' if glb else 'pdal',
+            'Проверенный gltfpack' if glb else 'Проверенный PDAL CLI')
+        if not engine:
+            return
+        if glb:
+            percent = simpledialog.askinteger('Оптимизация GLB',
+                'Целевой процент треугольников (100 — без упрощения). Только визуальная копия.',
+                minvalue=1, maxvalue=100, initialvalue=100, parent=self.root)
+            if percent is None:
+                return
+            extra = ['--ratio', percent / 100]
+        else:
+            try:
+                threads = int(self.threads.get())
+                if not 1 <= threads <= 64:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                messagebox.showerror('Потоки CPU', 'Укажите число потоков от 1 до 64.', parent=self.root)
+                return
+            extra = ['--threads', threads]
+        out = self.research_destination(operation)
+        if out is not None:
+            self.start_research(operation, out, [source, out, engine, *extra])
+
+    def optimize_glb(self):
+        self.export_visual_derivative('optimize-glb')
+
+    def export_copc(self):
+        self.export_visual_derivative('export-copc')
+
+    def statistical_cleanup_scan(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        import importlib.util
+        extra = []
+        if getattr(sys, 'frozen', False) or importlib.util.find_spec('open3d') is None:
+            messagebox.showinfo('Open3D — опциональный движок',
+                'Выберите доверенный python.exe из отдельного окружения Python 3.12 '
+                'с установленным open3d==0.19.0. Обычная очистка PLY не требует этого движка.',
+                parent=self.root)
+            engine = self.select_research_engine('open3d_python', 'Python 3.12 с Open3D 0.19.0')
+            if not engine:
+                return
+            extra = ['--open3d-python', engine]
+        source = self.research_pick_ply('Облако для статистической очистки')
+        if not source:
+            return
+        neighbors = simpledialog.askinteger('Open3D', 'Число соседей (2–256)',
+            initialvalue=20, minvalue=2, maxvalue=256, parent=self.root)
+        if neighbors is None:
+            return
+        ratio = simpledialog.askfloat('Open3D', 'Порог стандартного отклонения',
+            initialvalue=2.0, minvalue=.01, maxvalue=100, parent=self.root)
+        if ratio is None:
+            return
+        retained = simpledialog.askinteger('Защита деталей', 'Минимальный процент оставшихся точек',
+            initialvalue=85, minvalue=1, maxvalue=100, parent=self.root)
+        if retained is None:
+            return
+        out = self.research_destination('clean-statistical')
+        if out is not None:
+            self.start_research('clean-statistical', out, [source, out, '--statistical-neighbors', neighbors,
+                '--statistical-std-ratio', ratio, '--min-retained', retained/100, *extra])
+
+    def replay_hip_dense(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        if not messagebox.askyesno('COLMAP HIP — эксперимент',
+                'Нужна отдельная проверенная сборка COLMAP с HIP. '
+                'Совместимость GPU не подтверждается приложением. '
+                'Исходные камеры и фотографии останутся без изменений. Продолжить?',
+                parent=self.root):
+            return
+        source = filedialog.askdirectory(title='Папка реконструкции или dense_workspace', parent=self.root)
+        if not source:
+            return
+        engine = self.select_research_engine('hip', 'Отдельный COLMAP с HIP (не COLMAP-CL)')
+        if not engine:
+            return
+        gpu = simpledialog.askinteger('GPU', 'Индекс GPU в выбранной сборке COLMAP',
+            initialvalue=0, minvalue=0, maxvalue=63, parent=self.root)
+        if gpu is None:
+            return
+        size = simpledialog.askinteger('Разрешение', 'Максимальный размер изображения, px',
+            initialvalue=1600, minvalue=320, maxvalue=8192, parent=self.root)
+        if size is None:
+            return
+        try:
+            threads = int(self.threads.get())
+            if not 1 <= threads <= 64:
+                raise ValueError()
+        except (ValueError, TypeError):
+            messagebox.showerror('Потоки CPU', 'Укажите число потоков от 1 до 64.', parent=self.root)
+            return
+        out = self.research_destination('hip-dense')
+        if out is not None:
+            self.start_research('hip-replay', out, ['--workspace', source, '--output', out,
+                '--colmap', engine, '--gpu-index', gpu, '--max-image-size', size, '--threads', threads])
+
     def prepare_dense_job(self):
         if self.research_busy():
             return
@@ -506,23 +726,7 @@ class ResearchMixin:
             self.start_research('dense-send', out, ['--job', source, '--output', out],
                                 dense_action='send', node_code=self.node_code)
 
-    def start_distributed_depth(self):
-        if self.research_busy() or self.dense_queue_running():
-            return
-        # The stock OpenMVS path is intentionally not reused or overwritten.
-        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
-        settings = DistributedSettingsDialog(self.root,codes,self.threads.get()).result
-        if settings is None:
-            return
-        job,engine,threads,batch,selected,source_mode,quality = settings
-        out = self.research_destination('distributed-depth')
-        if out is not None:
-            source_args = ['--images',job,'--quality',quality] if source_mode == 'photos' else ['--job',job]
-            self.start_research('distributed-depth',out,
-                [*source_args,'--output',out,'--openmvs-dir',engine,
-                 '--threads',threads,'--batch-size',batch],shard_codes=selected)
-
-    def start_research(self, operation, out, args, *, dense_action=None, node_code='',shard_codes=None):
+    def start_research(self, operation, out, args, *, dense_action=None, node_code='', shard_codes=None):
         if self.research_busy() or self.dense_queue_running():
             return
         cancel_dir = tempfile.TemporaryDirectory(prefix='spatial-research-cancel-')
@@ -530,14 +734,14 @@ class ResearchMixin:
         environment = {**os.environ, 'PYTHONUTF8':'1', 'PYTHONUNBUFFERED':'1'}
         environment.pop('SPATIAL_PHOTO_NODE', None)
         environment.pop('SPATIAL_PHOTO_SHARD_NODES', None)
-        if node_code:
-            environment['SPATIAL_PHOTO_NODE'] = node_code
         if shard_codes is not None:
             environment['SPATIAL_PHOTO_SHARD_NODES'] = json.dumps(shard_codes)
-            command = shard_command(args,cancel_file)
-        else:
-            command = (dense_job_command(dense_action, args, cancel_file) if dense_action
-                       else research_command(operation, args))
+        if node_code:
+            environment['SPATIAL_PHOTO_NODE'] = node_code
+        command = (shard_command(args,cancel_file) if operation == 'distributed-depth'
+                   else dense_job_command(dense_action, args, cancel_file) if dense_action
+                   else research_command(operation, [*args, '--cancel-file', cancel_file]
+                                         if operation in ('hip-replay', 'optimize-glb', 'export-copc', 'clean-statistical') else args))
         try:
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
@@ -555,8 +759,8 @@ class ResearchMixin:
                        self.texture_button, self.install_button, self.install_cl_button, self.auto_button):
             button.configure(state='disabled')
         self.cancel_button.configure(state='normal')
-        self.status.set('Проверка узлов распределённой реконструкции…' if shard_codes is not None else
-                        {'create':'Подготовка плотного задания…', 'send':'Подключение и отправка на второй ПК…'}.get(dense_action, 'Экспериментальная обработка на CPU…'))
+        self.status.set('Проверка узлов распределённой реконструкции…' if shard_codes is not None else 'COLMAP: плотный расчёт, HIP запрошен…' if operation == 'hip-replay' else
+            {'create':'Подготовка плотного задания…', 'send':'Подключение и отправка на второй ПК…'}.get(dense_action, 'Экспериментальная обработка на CPU…'))
         self.append_log(f'\nРезультат: {out}\n')
         self.progress.start(15)
         threading.Thread(target=self.consume, args=(self.process,), daemon=True).start()
@@ -588,6 +792,39 @@ class ResearchMixin:
                 self.preview_button.configure(state='normal')
                 self.status.set(f"Второй ПК: получено {report['point_count']} точек. Масштаб исходных камер не изменён.")
                 return
+        if code == 0 and task in ('research-optimize-glb', 'research-export-copc'):
+            try:
+                glb = task == 'research-optimize-glb'
+                artifact = self.result_dir / ('visual.glb' if glb else 'cloud.copc.laz')
+                path = self.result_dir/'report.json'
+                if path.stat().st_size > 64 * 1024**2:
+                    raise ValueError('report too large')
+                report = json.loads(path.read_text(encoding='utf-8'))
+                expected = 'meshoptimizer/gltfpack' if glb else 'PDAL writers.copc'
+                if (report.get('backend') != expected or not artifact.is_file()
+                        or artifact.stat().st_size == 0):
+                    raise ValueError('invalid export')
+                self.preview_button.configure(state='disabled')
+                self.status.set('Визуальная копия GLB готова; исходная модель сохранена.' if glb
+                    else 'COPC готов; проверены заголовки, точность не подтверждена.')
+                return
+            except (OSError, ValueError, AttributeError):
+                pass
+        if code == 0 and task == 'research-hip-replay':
+            try:
+                path = self.result_dir/'report.json'
+                if path.stat().st_size > 64 * 1024**2:
+                    raise ValueError('report too large')
+                report = json.loads(path.read_text(encoding='utf-8'))
+                if (report.get('schema') != 'spatial.photo.colmap-dense-replay.v1'
+                        or type(report.get('point_count')) is not int or report['point_count'] < 1
+                        or not (self.result_dir/'dense.ply').is_file()):
+                    raise ValueError('invalid report')
+                self.preview_button.configure(state='normal')
+                self.status.set(f"COLMAP: {report['point_count']} точек. GPU и метрическая точность не подтверждены.")
+                return
+            except (OSError, ValueError, AttributeError):
+                pass
         if code == 0 and task == 'research-android':
             report = android_report(self.result_dir)
             if report is not None and (report['frames'] or report['points']):
