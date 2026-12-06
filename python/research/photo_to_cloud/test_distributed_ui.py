@@ -44,6 +44,19 @@ class DistributedUiTests(unittest.TestCase):
         self.assertEqual(args[2][-2:],['--resume-dir','checkpoint'])
         self.assertEqual(kw['shard_codes'],(code,))
 
+    def test_resume_from_photos_routes_quality_and_checkpoint(self):
+        ui = self.make_ui()
+        code = '127.0.0.1:8462/'+'a'*64+'.'+'b'*32
+        with patch('research_ui.DistributedSettingsDialog') as dialog, \
+             patch('research_ui.messagebox.askyesno',return_value=True), \
+             patch('research_ui.filedialog.askdirectory',return_value='checkpoint'):
+            dialog.return_value.result = ('photos','engine',16,128,(code,),'photos','detail')
+            ui.start_resumable_depth()
+        args,kw = ui.start_research.call_args
+        self.assertEqual(args[2][:4],['--images','photos','--quality','detail'])
+        self.assertEqual(args[2][-2:],['--resume-dir','checkpoint'])
+        self.assertEqual(kw['shard_codes'],(code,))
+
     def test_frozen_command(self):
         with patch('research_ui.sys.frozen',True,create=True):
             cmd = shard_command(['--job','job'],Path('cancel'))
