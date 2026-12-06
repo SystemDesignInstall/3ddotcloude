@@ -59,3 +59,14 @@ A native build is a separate acceptance gate, not implied by source matching.
 
 No raw-shard manifest, network transfer, native build or acceptance test has
 been implemented yet. Do not use the patch for production reconstruction.
+
+
+## Native CI acceptance
+
+The separate `openmvs-native-shards.yml` workflow builds the patched CPU engine
+from pinned upstream sources on Ubuntu 24.04. It runs two independent native
+processes on one runner, validates exact disjoint camera coverage and initial-map
+reuse during global refinement, checks two negative cases and applies the same
+95% / 1% geometry gate. It publishes only patch and diagnostics, not engine
+binaries. A first successful run is required; this is not yet a physical
+multi-PC benchmark or a Windows build. The cache-reuse marker is diagnostic.
