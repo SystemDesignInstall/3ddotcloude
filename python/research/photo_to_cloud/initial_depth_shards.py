@@ -305,14 +305,14 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action",required=True)
-    for name in ("plan","run","assemble","refine","send"):
+    for name in ("plan","run","assemble","refine","send","coordinate"):
         action = actions.add_parser(name)
         action.add_argument("--job",type=Path,required=True)
         action.add_argument("--output",type=Path,required=True)
         if name != "send":
             action.add_argument("--openmvs-dir",type=Path,required=True)
         action.add_argument("--cancel-file",type=Path)
-        if name != "plan":
+        if name not in ("plan","coordinate"):
             action.add_argument("--plan",type=Path,required=True)
         if name == "plan":
             action.add_argument("--weights",type=int,nargs="+",required=True)
@@ -323,6 +323,9 @@ def main(argv=None):
                 action.add_argument("--threads",type=int,required=True)
         elif name == "assemble":
             action.add_argument("--shards",type=Path,nargs="+",required=True)
+        elif name == "coordinate":
+            action.add_argument("--threads",type=int,required=True)
+            action.add_argument("--batch-size",type=int,default=256)
         else:
             action.add_argument("--barrier",type=Path,required=True)
             action.add_argument("--threads",type=int,required=True)
@@ -342,6 +345,10 @@ def main(argv=None):
                                   lambda:check_cancel(args.cancel_file))
         elif args.action == "assemble":
             report = assemble(args.job,args.plan,args.shards,args.output,args.openmvs_dir,args.cancel_file)
+        elif args.action == "coordinate":
+            from distributed_depth import coordinate, pool_from_environment
+            report = coordinate(args.job,args.output,args.openmvs_dir,pool_from_environment(),
+                                args.threads,args.batch_size,args.cancel_file)
         else:
             from initial_depth_refine import refine
             report = refine(args.job,args.plan,args.barrier,args.output,args.openmvs_dir,args.threads,args.cancel_file)
