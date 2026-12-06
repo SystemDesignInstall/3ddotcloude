@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import json
+import sys
 import math
 from pathlib import Path
 
@@ -101,6 +102,9 @@ def compare(images, runs, output):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, 'reconfigure'):
+            stream.reconfigure(encoding='utf-8', errors='replace', line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--images", required=True, type=Path)
     parser.add_argument("--runs", required=True, nargs="+", type=Path)
