@@ -1,0 +1,61 @@
+# Experimental OpenMVS reference-image sharding
+
+Status: source-level prototype only. No native build or quality validation yet. The shipped
+OpenMVS 2.4.0 binary, normal photogrammetry and LAN protocol remain unchanged.
+
+## Why this change
+
+The native initial photometric stage needs all calibrated neighboring images but
+does not need other cameras' depth maps. The subsequent geometric-consistency
+iterations need the complete preceding depth-map generation. Removing images
+from the sparse model would change neighbor selection and camera identity.
+
+The patch selects only the reference event queue after native full-scene
+neighbor selection. It uses global image IDs (COLMAP IDs preserved by
+InterfaceCOLMAP), not array indices. It refuses missing or duplicate references,
+CUDA builds, geometric iterations, postprocessing, and normal fusion in shard
+mode. An empty reference list preserves normal behavior. The full native scene
+is retained on every worker; this does not reduce its image-loading RAM use.
+
+## Source and build
+
+Upstream: https://github.com/cdcseacave/openMVS/tree/58117204c86bbb11a0b25b26a8987676cf11274d
+Version v2.4.0. Upstream is AGPL-3.0-or-later with attribution terms. Retain all
+notices and provide corresponding source when required. Rebuild the application
+and its libraries together; the patch changes a native C++ method signature.
+Do not mix patched and stock DLLs. No modified engine binary is distributed.
+
+```sh
+git clone --branch v2.4.0 --recurse-submodules https://github.com/cdcseacave/openMVS.git
+python openmvs_shard_patch.py --source openMVS --output spatial-reference.patch
+git -C openMVS apply --check ../spatial-reference.patch
+git -C openMVS apply ../spatial-reference.patch
+```
+
+Follow upstream build instructions and set `-DOpenMVS_USE_CUDA=OFF`.
+Use the same tested CPU build and dependencies on all workers and coordinator.
+The generator checks the three upstream Git blob hashes before producing a patch.
+A native build is a separate acceptance gate, not implied by source matching.
+
+## Proposed experiment (not a supported user workflow)
+
+1. Prepare one immutable full workspace and a complete global camera inventory.
+2. On two nodes, rebuild the identical scene and assign disjoint sets of global
+   reference IDs. In separate fresh working directories, run the patched
+   DensifyPointCloud with the same profile settings, plus:
+   `--fusion-mode 1 --geometric-iters 0 --postprocess-dmaps 0 --spatial-reference-ids 1 2 3`
+   (replace IDs with the assigned actual IDs; max 1024 per invocation).
+3. Validate each raw map against job identity, engine build, camera poses,
+   dimensions, assigned IDs and hash; require a complete, nonoverlapping set
+   before global geometric refinement. Do not mix raw and final checkpoints.
+4. On the coordinator, run the same full-scene build with the complete raw
+   DMAP set, `--fusion-mode 0 --geometric-iters 2 --postprocess-dmaps 0`,
+   without the reference selector. OpenMVS reuses initial DMAPs and performs
+   both global geometric iterations before fusion. Verify that raw maps were
+   actually reused and that all cameras participate.
+5. Compare against a monolithic run of the same patched build without the
+   selector using bidirectional same-frame QC; report per-stage wall time,
+   transfer bytes and overhead on real data. Only then enable remote scheduling.
+
+No raw-shard manifest, network transfer, native build or acceptance test has
+been implemented yet. Do not use the patch for production reconstruction.
