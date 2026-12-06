@@ -24,6 +24,26 @@
 # backends (AGPL-3.0, LGPL-2.1) are WARNINGS here: they may only enter the
 # product through the separate-adapter process after legal review.
 dependencies:
+  - name: PDAL
+    repository: https://github.com/PDAL/PDAL
+    version: planned
+    code_license: BSD-3-Clause
+    model_license: null
+    commercial_use: yes
+    redistribution: conditional
+    status: planned
+    notes: Optional external PDAL CLI research COPC writer; not downloaded or bundled. Exact engine hash recorded; pin and review native distribution before product adoption.
+    security_notes: Use trusted native executables only; real COPC decoding and large dataset acceptance pending.
+  - name: meshoptimizer
+    repository: https://github.com/zeux/meshoptimizer
+    version: user-installed-unpinned
+    code_license: MIT
+    model_license: null
+    commercial_use: yes
+    redistribution: conditional
+    status: planned
+    notes: Optional external gltfpack executable for isolated visual GLB export research. No binary bundled or automatically downloaded; exact executable SHA-256 recorded. Pin and review complete distribution before production inclusion.
+    security_notes: Only use trusted user-installed executables; native performance and visual equivalence not yet verified.
   - name: laspy
     repository: https://github.com/laspy/laspy
     version: "2.6.1"
@@ -222,7 +242,7 @@ dependencies:
     commercial_use: yes
     redistribution: yes
     status: planned
-    notes: Point cloud / geometry processing adapter for later milestones.
+    notes: Optional research statistical cleanup adapter targeting Open3D 0.19.0 (Python 3.12); native CI smoke test only, not bundled. Production dependency review pending.
     security_notes: null
   - name: GTSAM
     repository: https://github.com/borglab/gtsam
