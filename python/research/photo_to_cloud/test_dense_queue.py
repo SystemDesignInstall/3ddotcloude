@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from dense_queue import DenseQueue
 
 
@@ -31,6 +32,22 @@ class QueueTests(unittest.TestCase):
             self.assertTrue(job.exists())
             self.assertEqual(q.rows()[0]["id"],b)
 
+    def test_fifo_same_timestamp_and_clock_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            job = root / "job"
+            job.mkdir()
+            q = DenseQueue(root / "queue.sqlite")
+            with patch("dense_queue.time.time", side_effect=[100.0,100.0,99.0]):
+                with patch("dense_queue.uuid.uuid4") as generate:
+                    generate.side_effect = [type("ID", (), {"hex": v})() for v in ("zzz","aaa","bbb")]
+                    keys = [q.add(job,root,x) for x in ("first","second","third")]
+            self.assertEqual([r["id"] for r in q.rows()],keys)
+            reopened = DenseQueue(q.path)
+            self.assertEqual([r["id"] for r in reopened.rows()],keys)
+            reopened.remove(keys[1])
+            self.assertEqual([r["id"] for r in reopened.rows()],[keys[0],keys[2]])
+
     def test_cancel_and_retry(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -41,10 +58,6 @@ class QueueTests(unittest.TestCase):
             row = q.claim(key)
             q.finish(key,row["attempts"],"cancelled")
             self.assertEqual(q.claim(key)["attempts"],2)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ParallelQueueTests(unittest.TestCase):
@@ -86,3 +99,7 @@ class ParallelQueueTests(unittest.TestCase):
                 reopened.claim(b,"pc2")
             reopened.mark_interrupted(a,1)
             reopened.claim(b,"pc2")
+
+
+if __name__ == "__main__":
+    unittest.main()

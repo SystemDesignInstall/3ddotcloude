@@ -59,3 +59,40 @@ A native build is a separate acceptance gate, not implied by source matching.
 
 No raw-shard manifest, network transfer, native build or acceptance test has
 been implemented yet. Do not use the patch for production reconstruction.
+
+
+## Native CI acceptance
+
+The separate `openmvs-native-shards.yml` workflow builds the patched CPU engine
+from pinned upstream sources on Ubuntu 24.04. It runs two independent native
+processes on one runner, validates exact disjoint camera coverage and initial-map
+reuse during global refinement, checks two negative cases and applies the same
+95% / 1% geometry gate. It publishes only patch and diagnostics, not engine
+binaries. A first successful run is required; this is not yet a physical
+multi-PC benchmark or a Windows build. The cache-reuse marker is diagnostic.
+
+
+## Переносимый план начальных карт (эксперимент, Python CLI)
+
+Новый модуль `initial_depth_shards.py` отделяет план, отдельные результаты
+и полный барьер начальных карт. Пока только ручная передача каталогов; требуется
+отдельно собранный модифицированный CPU OpenMVS с теми же исполняемыми файлами
+на всех узлах. Не включён в EXE, не заменяет штатный движок.
+
+```powershell
+python initial_depth_shards.py plan --job D:/job --output D:/plan --openmvs-dir D:/PatchedOpenMVS --weights 32 16 --batch-size 256
+python initial_depth_shards.py run --job D:/job --plan D:/plan --index 0 --threads 32 --output D:/shard0 --openmvs-dir D:/PatchedOpenMVS
+python initial_depth_shards.py run --job D:/job --plan D:/plan --index 1 --threads 16 --output D:/shard1 --openmvs-dir D:/PatchedOpenMVS
+python initial_depth_shards.py assemble --job D:/job --plan D:/plan --shards D:/shard0 D:/shard1 --output D:/initial-barrier --openmvs-dir D:/PatchedOpenMVS
+```
+
+Пример с двумя пакетами подходит, только если план действительно содержит
+ровно два пакета; при большем количестве выполнить каждый index из plan.json.
+Каждый исполнитель получает весь workspace; назначаются лишь опорные камеры.
+Вес узла — заявленная вычислительная ёмкость, не прогноз скорости.
+Проверяются идентификаторы плана, задания, движка, назначений, соседей, SHA-256
+и полнота всех пакетов. Публикация результата в новую папку после проверки.
+`barrier.json` намеренно отличается от `depth-report.json`: начальные карты
+нельзя отправлять в обычный fuse, поскольку им ещё нужны глобальные
+геометрические итерации. Следующий этап — отдельный координатор уточнения
+и подтверждение нативного повторного использования всех начальных карт.

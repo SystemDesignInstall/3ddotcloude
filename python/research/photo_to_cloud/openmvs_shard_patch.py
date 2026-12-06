@@ -52,6 +52,10 @@ SPECS = [
       [
         "\t#ifdef _USE_CUDA\n\t// initialize CUDA\n\tif (SEACAVE::CUDA::desiredDeviceID >= -1 && data.nFusionMode >= 0) {",
         "\t// All cameras have already been loaded and their neighbors selected.\n\t// Filter ONLY the reference-image event queue, using global image IDs.\n\t// The complete scene and neighbor camera indices remain unchanged.\n\tif (!spatialReferenceIDs.empty()) {\n\t\tstd::set<uint32_t> requested(spatialReferenceIDs.begin(), spatialReferenceIDs.end());\n\t\tif (requested.size() != spatialReferenceIDs.size() || !data.neighborsMap.IsEmpty()) {\n\t\t\tVERBOSE(\"error: invalid spatial reference selection\");\n\t\t\treturn false;\n\t\t}\n\t\tIIndexArr selected;\n\t\tfor (IIndex idx: data.images) {\n\t\t\tif (requested.erase(images[idx].ID))\n\t\t\t\tselected.Insert(idx);\n\t\t}\n\t\tif (!requested.empty() || selected.IsEmpty()) {\n\t\t\tVERBOSE(\"error: spatial reference IDs missing or have no usable neighbors\");\n\t\t\treturn false;\n\t\t}\n\t\tdata.images.CopyOf(selected);\n\t\tVERBOSE(\"Spatial reference queue: %u images\", (unsigned)data.images.GetSize());\n\t}\n\n\t#ifdef _USE_CUDA\n\t// initialize CUDA\n\tif (SEACAVE::CUDA::desiredDeviceID >= -1 && data.nFusionMode >= 0) {"
+      ],
+      [
+        "// try to load already compute depth-map for this image\n\t\t\tif (depthmapComputed && data.nFusionMode >= 0) {",
+        "// try to load already compute depth-map for this image\n\t\t\tif (depthmapComputed && data.nFusionMode >= 0) {\n\t\t\t\tVERBOSE(\"Spatial cached initial depth-map: %u\", (unsigned)data.scene.images[idx].ID);"
       ]
     ]
   },
