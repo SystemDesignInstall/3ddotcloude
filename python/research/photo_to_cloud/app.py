@@ -174,6 +174,7 @@ class App(ResearchMixin):
         ttk.Button(research_actions, text="Объединить PLY…", command=self.merge_scans).pack(side="left", padx=8)
         ttk.Button(research_actions, text="Очистить PLY…", command=self.cleanup_scan).pack(side="left")
         ttk.Button(research_actions, text="Проект из PLY…", command=self.export_session_project).pack(side="left", padx=8)
+        ttk.Button(research_actions, text="Видео 360°…", command=self.import_spherical_video).pack(side="left")
         ttk.Label(frame, textvariable=self.status).pack(anchor="w", pady=(0, 4))
         self.progress = ttk.Progressbar(frame, mode="indeterminate")
         self.progress.pack(fill="x", pady=(0, 8))

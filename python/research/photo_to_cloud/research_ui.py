@@ -74,6 +74,29 @@ class ResearchMixin:
         if out is not None:
             self.start_research('video', out, [source, out])
 
+    def import_spherical_video(self):
+        if self.research_busy():
+            return
+        if not messagebox.askyesno('Видео 360°',
+                'Выберите уже сшитое сферическое видео ERP 2:1.\nНе исходный INSV и не обычное видео.\nВиртуальные кадры пока не подключены к реконструкции.',
+                parent=self.root):
+            return
+        source = filedialog.askopenfilename(title='Сшитое видео 360° (ERP 2:1)', parent=self.root,
+                                           filetypes=[('Видео', '*.mp4 *.mov *.avi *.mkv')])
+        if not source:
+            return
+        interval = simpledialog.askfloat('Интервал', 'Интервал выборки в секундах.', initialvalue=1.,
+                                         minvalue=.05, parent=self.root)
+        if interval is None:
+            return
+        size = simpledialog.askinteger('Размер кадра', 'Размер квадратного виртуального кадра в пикселях.',
+                                       initialvalue=640, minvalue=16, maxvalue=2048, parent=self.root)
+        if size is None:
+            return
+        out = self.research_destination('erp-video')
+        if out is not None:
+            self.start_research('erp-video',out,[source,out,'--sample-seconds',interval,'--size',size])
+
     def merge_scans(self):
         if self.research_busy():
             return
@@ -258,6 +281,17 @@ class ResearchMixin:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')
             return
+        if code == 0 and task == 'research-erp-video':
+            try:
+                manifest = json.loads((self.result_dir/'manifest.json').read_text(encoding='utf-8'))
+                if manifest['status'] != 'prepared_not_reconstructed' or not (self.result_dir/'views').is_dir():
+                    raise ValueError('missing prepared views')
+                self.status.set(f"Подготовлено кадров 360°: {manifest['selected_frames']}. Rig-реконструкция пока не подключена.")
+                self.append_log(f"\nКадры и манифест: {self.result_dir}\n")
+                # Do not silently use coincident virtual cameras as independent photos.
+                return
+            except (OSError,ValueError,KeyError):
+                pass
         if code == 0 and task == 'research-video':
             try:
                 manifest = json.loads((self.result_dir/'manifest.json').read_text(encoding='utf-8'))

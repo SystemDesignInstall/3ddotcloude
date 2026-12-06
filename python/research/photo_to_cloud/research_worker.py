@@ -43,6 +43,13 @@ def main(argv=None):
     video = sub.add_parser('video')
     video.add_argument('source', type=Path)
     video.add_argument('output', type=Path)
+    erp = sub.add_parser('erp-video')
+    erp.add_argument('source', type=Path)
+    erp.add_argument('output', type=Path)
+    erp.add_argument('--sample-seconds', type=float, default=1.)
+    erp.add_argument('--size', type=int, default=640)
+    erp.add_argument('--fov', type=float, default=100.)
+    erp.add_argument('--max-groups', type=int, default=200)
     combined = sub.add_parser('merge')
     for name in ('source', 'target', 'output'):
         combined.add_argument(name, type=Path)
@@ -84,6 +91,10 @@ def main(argv=None):
             from video_keyframes import select_video
             report = select_video(**args)
             report = {k: v for k, v in report.items() if k != 'frames'}
+        elif operation == 'erp-video':
+            from spherical_video import extract
+            report = extract(**args)
+            report = {k:v for k,v in report.items() if k != 'groups'}
         elif operation == 'merge':
             report = run_merge(**args)
         elif operation == 'auto-sessions':

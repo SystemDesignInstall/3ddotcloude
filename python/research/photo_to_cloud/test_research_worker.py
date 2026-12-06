@@ -132,6 +132,23 @@ class ResearchWorkerTests(unittest.TestCase):
         for frame in manifest['frames']:
             self.assertEqual(digest(out/frame['file']), frame['sha256'])
 
+    def test_erp_video(self):
+        from test_spherical_video import video
+        source = self.root/'sphere.avi'
+        video(source)
+        before = digest(source)
+        out = self.root/'sphere views'
+        self.invoke('erp-video',source,out,'--sample-seconds','.5','--size','64')
+        report = json.loads((out/'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['status'],'prepared_not_reconstructed')
+        self.assertEqual(report['selected_frames'],12)
+        self.assertEqual(report['source_sha256'],before)
+        self.assertEqual(digest(source),before)
+        for group in report['groups']:
+            for view in group['views']:
+                self.assertEqual(digest(out/view['file']),view['sha256'])
+        self.invoke('erp-video',source,out,expected=1)
+
     def test_invalid_input(self):
         out = self.root/'missing result'
         self.invoke('video', self.root/'missing.avi', out, expected=1)
