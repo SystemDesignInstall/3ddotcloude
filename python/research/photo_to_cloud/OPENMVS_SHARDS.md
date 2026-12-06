@@ -195,3 +195,9 @@ CLI: coordinate с дополнительным --resume-dir D:/checkpoints/proj
 полностью остановлен. Потребуется дополнительное место на диске; не удаляйте
 пакеты до успешной приёмки. Нативное ускорение и физическая LAN-приёмка не
 подтверждены. Обычный coordinate без --resume-dir остаётся без изменений.
+
+
+Непосредственный запуск из фотографий: в диалоге выберите «Исходные фотографии», качество fast/detail, папку фото и узлы. CLI: `SpatialPhotoCloud.exe --initial-depth-shard coordinate --images D:/photos --quality detail --output D:/result --openmvs-dir D:/PatchedOpenMVS --threads 32`. Отдельная подготовка без плотного расчёта: `SpatialPhotoCloud.exe --initial-depth-shard prepare-photos --images D:/photos --output D:/job --threads 32`. COLMAP строит разреженную модель, применяет прежний quality gate, undistort и формирует portable job. Начальные карты распределяются только после этого; повторного обычного плотного расчёта нет. Итог содержит calibration-report.json, camera_centers.csv и времена подготовки/полного расчёта. Промежуточные файлы пока временные; возобновление после сбоя не реализовано. Native acceptance остаётся обязательной.
+
+
+Возобновляемый режим пока требует готовое плотное задание; прямой запуск из фото доступен в обычном coordinate.

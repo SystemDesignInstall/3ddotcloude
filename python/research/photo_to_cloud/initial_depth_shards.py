@@ -305,14 +305,21 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action",required=True)
-    for name in ("plan","run","assemble","refine","send","coordinate"):
+    for name in ("plan","run","assemble","refine","send","coordinate","prepare-photos"):
         action = actions.add_parser(name)
-        action.add_argument("--job",type=Path,required=True)
+        if name == "coordinate":
+            inputs = action.add_mutually_exclusive_group(required=True)
+            inputs.add_argument("--job",type=Path)
+            inputs.add_argument("--images",type=Path)
+        elif name == "prepare-photos":
+            action.add_argument("--images",type=Path,required=True)
+        else:
+            action.add_argument("--job",type=Path,required=True)
         action.add_argument("--output",type=Path,required=True)
-        if name != "send":
+        if name not in ("send","prepare-photos"):
             action.add_argument("--openmvs-dir",type=Path,required=True)
         action.add_argument("--cancel-file",type=Path)
-        if name not in ("plan","coordinate"):
+        if name not in ("plan","coordinate","prepare-photos"):
             action.add_argument("--plan",type=Path,required=True)
         if name == "plan":
             action.add_argument("--weights",type=int,nargs="+",required=True)
@@ -323,10 +330,12 @@ def main(argv=None):
                 action.add_argument("--threads",type=int,required=True)
         elif name == "assemble":
             action.add_argument("--shards",type=Path,nargs="+",required=True)
-        elif name == "coordinate":
-            action.add_argument("--resume-dir",type=Path)
+        elif name in ("coordinate","prepare-photos"):
             action.add_argument("--threads",type=int,required=True)
-            action.add_argument("--batch-size",type=int,default=256)
+            action.add_argument("--quality",choices=("fast","detail"),default="fast")
+            if name == "coordinate":
+                action.add_argument("--resume-dir",type=Path)
+                action.add_argument("--batch-size",type=int,default=256)
         else:
             action.add_argument("--barrier",type=Path,required=True)
             action.add_argument("--threads",type=int,required=True)
@@ -346,19 +355,28 @@ def main(argv=None):
                                   lambda:check_cancel(args.cancel_file))
         elif args.action == "assemble":
             report = assemble(args.job,args.plan,args.shards,args.output,args.openmvs_dir,args.cancel_file)
+        elif args.action == "prepare-photos":
+            from distributed_depth import prepare_photo_job
+            report = prepare_photo_job(args.images,args.output,args.threads,args.quality,args.cancel_file)
         elif args.action == "coordinate":
-            from distributed_depth import coordinate, pool_from_environment
+            from distributed_depth import coordinate, coordinate_photos, pool_from_environment
+            pool = pool_from_environment()
             if args.resume_dir is not None:
+                if args.job is None:
+                    raise ValueError("Resume requires a prepared job; use prepare-photos first")
                 from resumable_depth import coordinate_resumable
-                report = coordinate_resumable(args.job,args.output,args.openmvs_dir,pool_from_environment(),
+                report = coordinate_resumable(args.job,args.output,args.openmvs_dir,pool,
                     args.threads,args.batch_size,args.resume_dir,args.cancel_file)
+            elif args.images is not None:
+                report = coordinate_photos(args.images,args.output,args.openmvs_dir,pool,
+                                           args.threads,args.batch_size,args.quality,args.cancel_file)
             else:
-                report = coordinate(args.job,args.output,args.openmvs_dir,pool_from_environment(),
+                report = coordinate(args.job,args.output,args.openmvs_dir,pool,
                                     args.threads,args.batch_size,args.cancel_file)
         else:
             from initial_depth_refine import refine
             report = refine(args.job,args.plan,args.barrier,args.output,args.openmvs_dir,args.threads,args.cancel_file)
-        print(canonical({k:v for k,v in report.items() if k not in ("maps","shards","camera_ids")}).decode())
+        print(canonical({k:v for k,v in report.items() if k not in ("maps","shards","camera_ids","files")}).decode())
         return 0
     except ReconstructionCancelled:
         return 130

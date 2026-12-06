@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import json
 import os
+import shutil
 import tempfile
 from threading import Event, Thread
 import time
@@ -12,8 +13,8 @@ from initial_depth_shards import create_plan, run_shard, assemble, write_report,
 from initial_depth_refine import refine
 from lan_features import Pairing
 from lan_shards import capability, submit_shard
-from portable_dense import new_destination, publish_directory, verify_result
-from reconstruct import MAX_THREADS, check_cancel
+from portable_dense import create_job, new_destination, publish_directory, verify_result
+from reconstruct import MAX_THREADS, OPENMVS_QUALITY, check_cancel, reconstruct
 
 POOL_ENV = "SPATIAL_PHOTO_SHARD_NODES"
 
@@ -165,3 +166,60 @@ def coordinate(job,output,openmvs_dir,pairings,local_threads,batch_size=256,canc
         finally:
             done.set()
             watcher.join()
+
+
+def prepare_photo_job(images,output,threads,quality="fast",cancel_file=None):
+    """Prepare a portable job directly from original photos, without dense stereo."""
+    images = Path(images).resolve()
+    dest = new_destination(Path(output),images)
+    if quality not in OPENMVS_QUALITY or type(threads) is not int or not 1<=threads<=MAX_THREADS:
+        raise ValueError("Invalid quality or thread count")
+    check = lambda:check_cancel(cancel_file)
+    check()
+    with tempfile.TemporaryDirectory(prefix=".photo-job-",dir=dest.parent) as tmp:
+        root = Path(tmp)
+        calibration = root/"calibration"
+        print("Этап LAN: Калибровка камер и подготовка фотографий",flush=True)
+        report = reconstruct(images,calibration,"sparse-cpu",threads,cancel_file=cancel_file,
+                             prepare_workspace=True)
+        if (report.get("status")!="succeeded" or report.get("prepared_dense_workspace")!="dense_workspace"
+                or report.get("dense_workspace_only") is not True):
+            raise ValueError("Calibrated workspace was not published")
+        stage = root/"job"
+        check()
+        manifest = create_job(calibration/"dense_workspace",stage,quality,check)
+        shutil.copyfile(calibration/"report.json",stage/"calibration-report.json")
+        shutil.copyfile(calibration/"camera_centers.csv",stage/"camera_centers.csv")
+        check()
+        publish_directory(stage,dest)
+    return manifest
+
+
+def coordinate_photos(images,output,openmvs_dir,pairings,local_threads,batch_size=256,
+                      quality="fast",cancel_file=None):
+    images = Path(images).resolve()
+    dest = new_destination(Path(output),images)
+    check = lambda:check_cancel(cancel_file)
+    check()
+    # Fail incompatible workers before investing in camera calibration.
+    _,_,engines = engine_identity(openmvs_dir,check)
+    probe_workers(pairings,engines,local_threads)
+    check()
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix=".distributed-photos-",dir=dest.parent) as tmp:
+        root = Path(tmp)
+        job = root/"job"
+        begin = time.monotonic()
+        prepare_photo_job(images,job,local_threads,quality,cancel_file)
+        preparation_seconds = round(time.monotonic()-begin,3)
+        stage = root/"result"
+        result = coordinate(job,stage,openmvs_dir,pairings,local_threads,batch_size,cancel_file)
+        verify_result(job,stage,check)
+        shutil.copyfile(job/"calibration-report.json",stage/"calibration-report.json")
+        shutil.copyfile(job/"camera_centers.csv",stage/"camera_centers.csv")
+        result = {**result,"source":"photos","preparation_seconds":preparation_seconds,
+                  "end_to_end_seconds":round(time.monotonic()-started,3)}
+        write_report(stage,"coordinator.json",result)
+        check()
+        publish_directory(stage,dest)
+    return result

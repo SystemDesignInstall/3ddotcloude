@@ -24,7 +24,7 @@ class DistributedUiTests(unittest.TestCase):
         ui = self.make_ui()
         code = '127.0.0.1:8462/'+'a'*64+'.'+'b'*32
         with patch('research_ui.DistributedSettingsDialog') as dialog:
-            dialog.return_value.result = ('job','engine',16,128,(code,))
+            dialog.return_value.result = ('job','engine',16,128,(code,),'job','fast')
             ui.start_distributed_depth()
         args,kw = ui.start_research.call_args
         self.assertEqual(args[0],'distributed-depth')
@@ -38,7 +38,7 @@ class DistributedUiTests(unittest.TestCase):
         with patch('research_ui.DistributedSettingsDialog') as dialog, \
              patch('research_ui.messagebox.askyesno',return_value=True), \
              patch('research_ui.filedialog.askdirectory',return_value='checkpoint'):
-            dialog.return_value.result = ('job','engine',16,128,(code,))
+            dialog.return_value.result = ('job','engine',16,128,(code,),'job','fast')
             ui.start_resumable_depth()
         args,kw = ui.start_research.call_args
         self.assertEqual(args[2][-2:],['--resume-dir','checkpoint'])

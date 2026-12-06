@@ -522,7 +522,9 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 openmvs_dir: Path | None = None, colmap: Path | None = None,
                 cancel_file: Path | None = None, *, quality_profile: str = "fast",
                 pairing: Pairing | None = None, reuse_features: bool = False,
-                matching_strategy: str = "exhaustive") -> dict:
+                matching_strategy: str = "exhaustive", prepare_workspace: bool = False) -> dict:
+    if prepare_workspace and mode != "sparse-cpu":
+        raise ReconstructionError("Подготовка workspace выполняется только в разреженном CPU-режиме.")
     if mode not in MODES or threads < 1 or threads > MAX_THREADS:
         raise ReconstructionError("Некорректный режим или число потоков (1–64).")
     if matching_strategy not in MATCHING_STRATEGIES or (matching_strategy == "sequential" and mode == "dense-opencl"):
@@ -884,13 +886,14 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
         report["sparse_points"] = ply_vertex_count(sparse_ply)
         save_report(report_path, report)
         result_path = sparse_ply
-        if mode != "sparse-cpu":
+        if mode != "sparse-cpu" or prepare_workspace:
             if not quality["dense_reconstruction_allowed"]:
                 raise ReconstructionError(
                     "Плотная реконструкция остановлена проверкой качества. Разреженный файл sparse.ply "
                     "и диагностика сохранены; исправьте съёмку/состав кадров и запустите обработку снова."
                 )
-            print("4/4. Подготовка и построение плотного облака...", flush=True)
+            print("4/4. Подготовка калиброванных кадров..." if prepare_workspace else
+                  "4/4. Подготовка и построение плотного облака...", flush=True)
             workspace = output / "dense_workspace"
             undistort_started = time.monotonic()
             pycolmap.undistort_images(workspace, sparse / str(model_id), processing_images, num_threads=threads,
@@ -902,7 +905,10 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 raise ReconstructionError("COLMAP подготовил не все изображения для плотной реконструкции.")
             validate_images(prepared, cancel_file)
             report["undistort_and_validation_seconds"] = round(time.monotonic() - undistort_started, 3)
-            if mode == "dense-cpu":
+            if prepare_workspace:
+                report["prepared_dense_workspace"] = "dense_workspace"
+                report["dense_workspace_only"] = True
+            elif mode == "dense-cpu":
                 scene, dense_scene = output / "scene.mvs", output / "dense.mvs"
                 interface_started = time.monotonic()
                 run_program([str(interface), "-i", str(workspace), "-o", str(scene),
