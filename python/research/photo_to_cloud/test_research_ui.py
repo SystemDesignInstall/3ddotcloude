@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from research_ui import ResearchMixin, android_cloud, research_cloud, research_command
+from research_ui import ResearchMixin, android_cloud, dense_job_command, research_cloud, research_command
 
 
 class ResearchUiTests(unittest.TestCase):
@@ -17,6 +17,46 @@ class ResearchUiTests(unittest.TestCase):
             command = research_command('video', ['clip.mp4', 'result'])
             self.assertEqual(Path(command[2]).name, 'research_worker.py')
             self.assertEqual(command[3:], ['video', 'clip.mp4', 'result'])
+
+    def test_dense_command_and_cancellation(self):
+        with patch('research_ui.sys.executable', 'program.exe'), patch('research_ui.sys.frozen', True, create=True):
+            self.assertEqual(dense_job_command('send', ['--job','a b','--output','out'], 'cancel'),
+                             ['program.exe','--dense-job','send','--job','a b','--output','out','--cancel-file','cancel'])
+
+    def test_dense_gui_routes_to_worker(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            job = root/'job'
+            job.mkdir()
+            (job/'workspace').mkdir()
+            (job/'job.json').write_text(json.dumps({'schema':'spatial.photo.portable-dense.v1','job_id':'x'}))
+            ui = ResearchMixin()
+            ui.process = None
+            ui.installing = ui.detecting_hardware = False
+            ui.root = Mock()
+            ui.node_code = 'private-pairing-code'
+            ui.research_destination = Mock(return_value=root/'result')
+            ui.start_research = Mock()
+            with patch('research_ui.filedialog.askdirectory', return_value=str(job)):
+                ui.send_dense_job()
+            ui.start_research.assert_called_once_with('dense-send', root/'result',
+                ['--job', str(job), '--output', root/'result'], dense_action='send', node_code=ui.node_code)
+
+    def test_dense_result_completion(self):
+        with tempfile.TemporaryDirectory() as d:
+            ui = ResearchMixin()
+            ui.result_dir = Path(d)
+            ui.cancel_requested = False
+            ui.status, ui.preview_button = Mock(), Mock()
+            (ui.result_dir/'dense.ply').touch()
+            (ui.result_dir/'result.json').write_text(json.dumps({
+                'schema':'spatial.photo.portable-dense.v1.result','job_id':'x','point_count':123}))
+            ui.finish_research('research-dense-send', 0)
+            ui.preview_button.configure.assert_called_with(state='normal')
+            self.assertIn('123', ui.status.set.call_args.args[0])
+            ui.cancel_requested = True
+            ui.finish_research('research-dense-send', 130)
+            ui.preview_button.configure.assert_called_with(state='disabled')
 
     def test_partial_cloud_hidden(self):
         with tempfile.TemporaryDirectory() as d:

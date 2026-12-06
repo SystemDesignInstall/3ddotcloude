@@ -231,6 +231,7 @@ def main(argv=None):
     create.add_argument("--workspace", type=Path, required=True)
     create.add_argument("--output", type=Path, required=True)
     create.add_argument("--quality", choices=OPENMVS_QUALITY, default="fast")
+    create.add_argument("--cancel-file", type=Path)
     execute = actions.add_parser("run")
     execute.add_argument("--job", type=Path, required=True)
     execute.add_argument("--output", type=Path, required=True)
@@ -248,7 +249,8 @@ def main(argv=None):
     try:
         args = parser.parse_args(argv)
         if args.action == "create":
-            report = create_job(args.workspace, args.output, args.quality)
+            print("Этап LAN: Подготовка фотографий и камер", flush=True)
+            report = create_job(args.workspace, args.output, args.quality, lambda: check_cancel(args.cancel_file))
         elif args.action == "run":
             report = execute_job(args.job, args.output, args.openmvs_dir, args.threads, args.cancel_file)
         elif args.action in ("send", "health"):

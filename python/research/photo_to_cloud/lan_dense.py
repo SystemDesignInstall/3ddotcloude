@@ -94,6 +94,8 @@ def submit(job, destination, pairing, check=lambda: None):
     job = job.resolve()
     dest = new_destination(destination, job)
     manifest = read_job(job)
+    check()
+    print("Этап LAN: Проверка доступности второго ПК", flush=True)
     health = capability(pairing)
     if not health.get("enabled"):
         raise NodeError("Dense processing is not enabled on the second PC")
@@ -103,6 +105,7 @@ def submit(job, destination, pairing, check=lambda: None):
         request, response = root / "request.zip", root / "response.zip"
         entries = [("job.json", job / "job.json")]
         entries.extend(("workspace/" + name, path) for name, path in workspace_files(job / "workspace"))
+        print("Этап LAN: Упаковка задания", flush=True)
         archive_files(request, entries, check)
         done = Event()
         cancelled = []
@@ -119,6 +122,7 @@ def submit(job, destination, pairing, check=lambda: None):
         watcher = Thread(target=watch, daemon=True)
         watcher.start()
         try:
+            print("Этап LAN: Передача и ожидание расчёта второго ПК", flush=True)
             with response.open("xb") as stream:
                 client.request(DENSE_PATH, request, stream, max_response=MAX_ARCHIVE,
                                request_timeout=REQUEST_TIMEOUT, max_upload=MAX_ARCHIVE)
@@ -129,6 +133,7 @@ def submit(job, destination, pairing, check=lambda: None):
                 raise cancelled[0]
         check()
         stage = root / "result"
+        print("Этап LAN: Проверка полученного облака", flush=True)
         unpack(response, stage, "result", check)
         report = verify_result(job, stage, check)
         if report["job_id"] != manifest["job_id"]:

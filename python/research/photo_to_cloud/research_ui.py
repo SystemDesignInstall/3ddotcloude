@@ -18,6 +18,33 @@ def research_command(operation, args):
     return prefix + [operation, *map(str, args)]
 
 
+def dense_job_command(operation, args, cancel_file):
+    prefix = ([sys.executable, '--dense-job'] if getattr(sys, 'frozen', False)
+              else [sys.executable, '-u', str(Path(__file__).with_name('portable_dense.py'))])
+    return prefix + [operation, *map(str, args), '--cancel-file', str(cancel_file)]
+
+
+def dense_job_report(directory, *, result=False):
+    if directory is None:
+        return None
+    try:
+        path = directory / ('result.json' if result else 'job.json')
+        if path.stat().st_size > 64 * 1024**2:
+            return None
+        report = json.loads(path.read_text(encoding='utf-8'))
+        schema = 'spatial.photo.portable-dense.v1' + ('.result' if result else '')
+        if report.get('schema') != schema or not isinstance(report.get('job_id'), str):
+            return None
+        if result:
+            if type(report.get('point_count')) is not int or report['point_count'] < 1 or not (directory/'dense.ply').is_file():
+                return None
+        elif not (directory/'workspace').is_dir():
+            return None
+        return report
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def android_report(directory):
     if directory is None:
         return None
@@ -258,20 +285,60 @@ class ResearchMixin:
         if out is not None:
             self.start_research('clean', out, [source, out, '--voxel', voxel, '--radius', radius, '--min-neighbors', neighbors])
 
-    def start_research(self, operation, out, args):
+    def prepare_dense_job(self):
+        if self.research_busy():
+            return
+        source = filedialog.askdirectory(title='Папка реконструкции или dense_workspace', parent=self.root)
+        if not source:
+            return
+        detail = messagebox.askyesnocancel('Качество плотного облака',
+            'Да — детально (2560 px). Нет — быстро (1280 px).',
+            parent=self.root)
+        if detail is None:
+            return
+        out = self.research_destination('dense-job')
+        if out is not None:
+            self.start_research('dense-create', out, ['--workspace', source, '--output', out,
+                                '--quality', 'detail' if detail else 'fast'], dense_action='create')
+
+    def send_dense_job(self):
+        if self.research_busy():
+            return
+        if not self.node_code:
+            messagebox.showinfo('Второй ПК', 'Подключите узел во вкладке «Оборудование». На узле запустите START_SECOND_PC.bat с параметром --dense-openmvs-dir и путём к OpenMVS.', parent=self.root)
+            return
+        source = filedialog.askdirectory(title='Папка подготовленного плотного задания (job.json)', parent=self.root)
+        if not source:
+            return
+        if dense_job_report(Path(source)) is None:
+            messagebox.showerror('Задание не найдено', 'Выберите папку с job.json и workspace.', parent=self.root)
+            return
+        out = self.research_destination('dense-result')
+        if out is not None:
+            self.start_research('dense-send', out, ['--job', source, '--output', out],
+                                dense_action='send', node_code=self.node_code)
+
+    def start_research(self, operation, out, args, *, dense_action=None, node_code=''):
         if self.research_busy():
             return
         cancel_dir = tempfile.TemporaryDirectory(prefix='spatial-research-cancel-')
+        cancel_file = Path(cancel_dir.name)/'cancel'
+        environment = {**os.environ, 'PYTHONUTF8':'1', 'PYTHONUNBUFFERED':'1'}
+        environment.pop('SPATIAL_PHOTO_NODE', None)
+        if node_code:
+            environment['SPATIAL_PHOTO_NODE'] = node_code
+        command = (dense_job_command(dense_action, args, cancel_file) if dense_action
+                   else research_command(operation, args))
         try:
-            self.process = subprocess.Popen(research_command(operation, args), stdout=subprocess.PIPE,
+            self.process = subprocess.Popen(command, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
-                env={**os.environ, 'PYTHONUTF8':'1'}, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                env=environment, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except OSError as error:
             cancel_dir.cleanup()
             messagebox.showerror('Не удалось запустить', str(error), parent=self.root)
             return
         self.cancel_dir = cancel_dir
-        self.cancel_file = Path(cancel_dir.name)/'cancel'
+        self.cancel_file = cancel_file
         self.result_dir = out
         self.current_task = 'research-' + operation
         self.cancel_requested = self.close_after_cancel = False
@@ -279,7 +346,7 @@ class ResearchMixin:
                        self.texture_button, self.install_button, self.install_cl_button, self.auto_button):
             button.configure(state='disabled')
         self.cancel_button.configure(state='normal')
-        self.status.set('Экспериментальная обработка на CPU…')
+        self.status.set({'create':'Подготовка плотного задания…', 'send':'Подключение и отправка на второй ПК…'}.get(dense_action, 'Экспериментальная обработка на CPU…'))
         self.append_log(f'\nРезультат: {out}\n')
         self.progress.start(15)
         threading.Thread(target=self.consume, args=(self.process,), daemon=True).start()
@@ -289,6 +356,17 @@ class ResearchMixin:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')
             return
+        if code == 0 and task == 'research-dense-create':
+            if dense_job_report(self.result_dir) is not None:
+                self.preview_button.configure(state='disabled')
+                self.status.set('Задание готово. Нажмите «Отправить плотное задание…».')
+                return
+        if code == 0 and task == 'research-dense-send':
+            report = dense_job_report(self.result_dir, result=True)
+            if report is not None:
+                self.preview_button.configure(state='normal')
+                self.status.set(f"Второй ПК: получено {report['point_count']} точек. Масштаб исходных камер не изменён.")
+                return
         if code == 0 and task == 'research-android':
             report = android_report(self.result_dir)
             if report is not None and (report['frames'] or report['points']):

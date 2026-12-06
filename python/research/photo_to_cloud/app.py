@@ -15,7 +15,7 @@ import uuid
 
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, scrolledtext, simpledialog, ttk
-from research_ui import ResearchMixin, android_cloud, research_cloud
+from research_ui import ResearchMixin, android_cloud, dense_job_report, research_cloud
 
 from lan_features import PAIRING_ENV, NodeError, Pairing
 
@@ -215,6 +215,8 @@ class App(ResearchMixin):
             job_button(cloud_actions, "Очистить PLY…", self.cleanup_scan),
             self.texture_button,
             job_button(cloud_actions, "Проект из PLY…", self.export_session_project),
+            job_button(cloud_actions, "Подготовить плотное задание…", self.prepare_dense_job),
+            job_button(cloud_actions, "Отправить плотное задание…", self.send_dense_job),
         )):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
@@ -775,7 +777,9 @@ class App(ResearchMixin):
                 kind, value = self.events.get_nowait()
                 if kind == "line":
                     self.append_log(value)
-                    if self.current_task == "model" and value.startswith("Этап ") and not self.cancel_requested:
+                    if ((self.current_task == "model" and value.startswith("Этап "))
+                            or (self.current_task in ("research-dense-create", "research-dense-send")
+                                and value.startswith("Этап LAN:"))) and not self.cancel_requested:
                         self.status.set(value.strip())
                 elif kind in ("capture_ready", "capture_error"):
                     self.opening_capture = self.installing = False
@@ -940,6 +944,10 @@ class App(ResearchMixin):
             return None
         if (self.result_dir / "import_report.json").is_file():
             return android_cloud(self.result_dir)
+        if (self.result_dir / "result.json").is_file():
+            report = dense_job_report(self.result_dir, result=True)
+            if report is not None:
+                return self.result_dir / "dense.ply"
         candidate = research_cloud(self.result_dir)
         if candidate is not None:
             return candidate
@@ -977,7 +985,9 @@ class App(ResearchMixin):
         if self.process and self.cancel_file is not None:
             try:
                 self.cancel_requested = True
-                if self.current_task and self.current_task.startswith("research-"):
+                if self.current_task in ("research-dense-create", "research-dense-send"):
+                    self.cancel_file.write_text("cancel\n", encoding="ascii")
+                elif self.current_task and self.current_task.startswith("research-"):
                     # Research workers write only to new output directories.
                     self.process.terminate()
                 elif self.current_task == "mesh":
