@@ -255,6 +255,7 @@ class App(ResearchMixin):
         node_row.pack(fill="x", pady=(6, 0))
         job_button(node_row, "Подключить второй ПК…", self.configure_node).pack(side="left")
         ttk.Label(node_row, textvariable=self.node_status, wraplength=330).pack(side="left", padx=8)
+        ttk.Button(hardware, text="Ресурсы вычислительных узлов…", command=self.show_node_resources).pack(anchor="w", pady=(6, 0))
         self.path_row(hardware, "Папка OpenMVS (плотное облако и текстурирование)", self.openmvs, self.choose_openmvs)
         install_row = ttk.Frame(hardware)
         install_row.pack(fill="x", pady=(3, 0))

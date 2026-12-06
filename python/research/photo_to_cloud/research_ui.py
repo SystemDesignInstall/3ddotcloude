@@ -186,6 +186,7 @@ class DistributedSettingsDialog(simpledialog.Dialog):
         row.pack(fill="x",pady=4)
         ttk.Button(row,text="Добавить код…",command=self.add_node).pack(side="left")
         ttk.Button(row,text="Удалить выбранные",command=self.remove_nodes).pack(side="left",padx=5)
+        ttk.Button(row,text="Ресурсы узлов…",command=self.show_resources).pack(side="left")
         row = ttk.Frame(master)
         row.pack(fill="x",pady=4)
         self.local_threads = tk.StringVar(master,value=str(self.default_threads))
@@ -195,6 +196,17 @@ class DistributedSettingsDialog(simpledialog.Dialog):
         ttk.Label(row,text="Камер в пакете").pack(side="left",padx=(8,0))
         ttk.Spinbox(row,from_=1,to=1024,width=6,textvariable=self.batch).pack(side="left",padx=4)
         return self.nodes
+
+    def show_resources(self):
+        from resource_monitor import ResourceMonitor
+        try:
+            threads = int(self.local_threads.get())
+            if not 1<=threads<=64:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Ресурсы","Укажите 1–64 потока CPU.",parent=self)
+            return
+        ResourceMonitor(self,self.codes,threads)
 
     def refresh_nodes(self,selected):
         from lan_features import Pairing
@@ -297,6 +309,18 @@ class ResearchMixin:
             self.start_research('distributed-depth',out,
                 [*(['--images',job,'--quality',quality] if source_mode == 'photos' else ['--job',job]),'--output',out,'--openmvs-dir',engine,
                  '--threads',threads,'--batch-size',batch,'--resume-dir',resume],shard_codes=selected)
+
+    def show_node_resources(self):
+        from resource_monitor import ResourceMonitor
+        try:
+            threads = int(self.threads.get())
+            if not 1<=threads<=64:
+                raise ValueError
+        except (ValueError,TypeError):
+            messagebox.showerror("Ресурсы","Укажите 1–64 потока CPU.",parent=self.root)
+            return
+        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
+        ResourceMonitor(self.root,codes,threads)
 
     def research_busy(self):
         return self.process or self.installing or self.detecting_hardware
