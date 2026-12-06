@@ -222,7 +222,7 @@ dependencies:
     commercial_use: yes
     redistribution: yes
     status: planned
-    notes: Point cloud / geometry processing adapter for later milestones.
+    notes: Optional research statistical cleanup adapter targeting Open3D 0.19.0 (Python 3.12); native CI smoke test only, not bundled. Production dependency review pending.
     security_notes: null
   - name: GTSAM
     repository: https://github.com/borglab/gtsam
