@@ -1,0 +1,76 @@
+name: Patched OpenMVS Windows x64 acceptance
+on:
+  push:
+    branches: [verification/openmvs-windows-x64-20261206]
+    paths: ['.github/workflows/openmvs-windows-acceptance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-shards-windows:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      PYTHONUTF8: '1'
+      VCPKG_FEATURE_FLAGS: manifests,binarycaching,registries
+      VCPKG_MAX_CONCURRENCY: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: cdcseacave/openMVS
+          ref: 58117204c86bbb11a0b25b26a8987676cf11274d
+          path: openmvs-native
+          submodules: recursive
+          persist-credentials: false
+      - name: Validate and apply pinned patch
+        run: |
+          git -C openmvs-native config core.autocrlf false
+          git -C openmvs-native checkout-index --force --all
+          python python/research/photo_to_cloud/openmvs_shard_patch.py --source openmvs-native --output spatial-reference.patch
+          git -C openmvs-native apply --check ../spatial-reference.patch
+          git -C openmvs-native apply ../spatial-reference.patch
+          git -C openmvs-native diff --check
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0
+          path: native-vcpkg
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.LOCALAPPDATA }}/vcpkg/archives
+          key: openmvs-cpu-windows2022-ef7dbf94-${{ hashFiles('openmvs-native/vcpkg.json') }}
+      - name: Bootstrap vcpkg
+        run: cmd /c native-vcpkg\bootstrap-vcpkg.bat -disableMetrics
+      - name: Configure CPU-only OpenMVS
+        run: |
+          $toolchain = Join-Path $PWD 'native-vcpkg/scripts/buildsystems/vcpkg.cmake'
+          cmake -S openmvs-native -B native-build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_APPLOCAL_DEPS=ON -DOpenMVS_USE_CUDA=OFF -DOpenMVS_BUILD_VIEWER=OFF -DOpenMVS_USE_PYTHON=OFF -DOpenMVS_USE_BREAKPAD=OFF -DOpenMVS_ENABLE_TESTS=OFF -DOpenMVS_ENABLE_IPO=OFF
+      - name: Build patched densifier and COLMAP interface
+        run: cmake --build native-build --config Release --target DensifyPointCloud InterfaceCOLMAP --parallel 2
+      - name: Install acceptance dependencies
+        run: python -m pip install -r python/research/photo_to_cloud/requirements.txt
+      - name: Run two isolated native shard processes and global fusion
+        run: |
+          $candidates = @(Get-ChildItem native-build -Recurse -Filter DensifyPointCloud.exe | Where-Object { Test-Path (Join-Path $_.DirectoryName 'InterfaceCOLMAP.exe') })
+          if ($candidates.Count -ne 1) { throw "Expected a unique directory containing both patched tools; found $($candidates.Count)." }
+          $engine = $candidates[0].DirectoryName
+          $out = Join-Path $env:RUNNER_TEMP 'native-shard-windows'
+          python python/research/photo_to_cloud/native_shard_acceptance.py --engine "$engine" --output "$out"
+      - name: Publish patch and acceptance diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenMVS-Windows-x64-Acceptance
+          path: |
+            spatial-reference.patch
+            ${{ runner.temp }}/native-shard-windows/**/*.log
+            ${{ runner.temp }}/native-shard-windows/acceptance.json
+          if-no-files-found: warn
+          retention-days: 14
