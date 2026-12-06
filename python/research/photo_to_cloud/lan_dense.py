@@ -65,6 +65,9 @@ def unpack(archive_path, destination, kind, check=lambda: None):
                 n != "job.json" and not n.startswith(("workspace/images/", "workspace/sparse/"))
                 for n in names):
                 raise ValueError("Unexpected job files")
+        elif kind == "shard-cached":
+            if names != {"job.json","plan.json","assignment.json"}:
+                raise ValueError("Unexpected cached shard files")
         elif kind == "shard-job":
             required = {"job.json","plan.json","assignment.json"}
             if not required <= names or any(n not in required and

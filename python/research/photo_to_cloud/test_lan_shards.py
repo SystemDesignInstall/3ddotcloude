@@ -131,6 +131,28 @@ class ShardLanTests(unittest.TestCase):
     def submit(self):
         return submit_shard(self.job,self.plan_dir,0,self.output,self.pairing)
 
+    def test_session_cache_reuses_workspace_and_cleans_up(self):
+        cache = tempfile.TemporaryDirectory(dir=self.root)
+        self.server.shard_cache = cache
+        self.addCleanup(cache.cleanup)
+        self.submit()
+        self.assertEqual(capability(self.pairing)["cached_job_id"],self.plan["job_id"])
+        self.assertTrue((Path(cache.name)/"verified-job/workspace/images/a.jpg").is_file())
+        # Observe wire contents: second request carries metadata, not images.
+        import lan_shards
+        original = lan_shards.archive_files
+        observed = []
+        def capture(path,entries,check):
+            items = list(entries)
+            if path.name == "request.zip":
+                observed.append([name for name,_ in items])
+            return original(path,items,check)
+        with patch("lan_shards.archive_files",side_effect=capture):
+            result = submit_shard(self.job,self.plan_dir,1,self.root/"second",self.pairing)
+        self.assertEqual(result["assignment"],self.plan["shards"][1])
+        self.assertEqual(observed,[["job.json","plan.json","assignment.json"]])
+        self.assertEqual(self.calls,[0,1])
+
     def test_roundtrip(self):
         self.assertTrue(capability(self.pairing)["enabled"])
         report = self.submit()
