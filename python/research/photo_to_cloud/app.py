@@ -1009,6 +1009,11 @@ class App(ResearchMixin):
                 messagebox.showerror("Не удалось остановить", str(exc))
 
     def close(self) -> None:
+        dialog = self.dense_queue_dialog
+        if dialog is not None and dialog.winfo_exists() and dialog.executor.active:
+            messagebox.showinfo("Плотная очередь", "Остановите или завершите активные задания в диспетчере.")
+            dialog.lift()
+            return
         if self.opening_capture:
             messagebox.showinfo("Проверка съёмки", "Дождитесь завершения проверки файлов.")
             return

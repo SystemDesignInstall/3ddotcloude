@@ -7,8 +7,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from dense_queue import DenseQueue, RETRYABLE, default_path
-from dense_scheduler import (MAX_NODES, eligible_pool_dispatch, next_queued,
-                             node_codes, node_label, probe_pool)
+from dense_scheduler import (MAX_NODES, parallel_plan, node_codes, node_label, probe_pool)
+from dense_executor import DenseExecutor
 
 LABELS = {"queued":"В очереди", "running":"Выполняется", "succeeded":"Готово",
           "failed":"Ошибка", "cancelled":"Отменено", "interrupted":"Прервано"}
@@ -19,6 +19,7 @@ class DenseQueueDialog(tk.Toplevel):
         super().__init__(app.root)
         self.app = app
         self.store = DenseQueue(default_path())
+        self.executor = DenseExecutor(self.store)
         self.auto = tk.BooleanVar(master=self, value=False)
         self.node_state = tk.StringVar(master=self, value="Автозапуск выключен")
         self.probe_events = Queue()
@@ -52,8 +53,8 @@ class DenseQueueDialog(tk.Toplevel):
         ttk.Button(node_actions, text="Проверить узлы", command=self.request_probe).pack(fill="x", pady=2)
         self.node_results = ()
         self.manual_probe = False
-        self.tree = ttk.Treeview(self, columns=("state","attempt","source"), show="headings", selectmode="browse")
-        for col, label, width in (("state","Состояние",120),("attempt","Попытки",75),("source","Задание",390)):
+        self.tree = ttk.Treeview(self, columns=("state","attempt","node","source"), show="headings", selectmode="browse")
+        for col, label, width in (("state","Состояние",110),("attempt","Попытки",65),("node","Узел",145),("source","Задание",260)):
             self.tree.heading(col, text=label)
             self.tree.column(col, width=width, stretch=col=="source")
         self.tree.pack(fill="both", expand=True, padx=12)
@@ -63,6 +64,7 @@ class DenseQueueDialog(tk.Toplevel):
         actions = ttk.Frame(self)
         actions.pack(fill="x", padx=12, pady=8)
         for label, fn in (("Добавить",self.add),("Запустить / повторить",self.start),
+                          ("Остановить",self.cancel_selected),("Журнал",self.open_log),
                           ("Открыть результат",self.open_result),("Прервано",self.recover),
                           ("Удалить запись",self.remove)):
             ttk.Button(actions,text=label,command=fn).pack(side="left",padx=3)
@@ -78,12 +80,14 @@ class DenseQueueDialog(tk.Toplevel):
 
     def refresh(self):
         try:
+            for key, status in self.executor.poll():
+                self.on_finished(status)
             old = self.tree.selection()
             self.tree.delete(*self.tree.get_children())
             rows = self.store.rows()
             for row in rows:
                 self.tree.insert("", "end", iid=row["id"], values=(LABELS.get(row["status"],row["status"]),
-                                 row["attempts"],Path(row["source"]).name))
+                                 row["attempts"],row.get("node") or "—",Path(row["source"]).name))
             if old and self.tree.exists(old[0]):
                 self.tree.selection_set(old[0])
             self.update_detail()
@@ -106,6 +110,9 @@ class DenseQueueDialog(tk.Toplevel):
 
     def close_dialog(self):
         self.pause_auto("Автозапуск выключен")
+        if self.executor.active:
+            messagebox.showinfo("Очередь","Остановите активные задания или дождитесь их завершения. Окно можно свернуть.",parent=self)
+            return
         self.destroy()
 
     def on_finished(self, status):
@@ -120,6 +127,7 @@ class DenseQueueDialog(tk.Toplevel):
     def refresh_nodes(self):
         codes = self.codes()
         health = dict(self.node_results)
+        running = {r.get("node") for r in self.store.rows() if r["status"]=="running"}
         old = self.nodes.selection()
         self.nodes.delete(*self.nodes.get_children())
         for code in codes:
@@ -127,6 +135,8 @@ class DenseQueueDialog(tk.Toplevel):
             value = health.get(code)
             status = (f"Доступен · {value} потоков" if value is not None else
                       "Недоступен / не разрешён" if code in health else "Не проверен")
+            if label in running:
+                status = "Занят / требуется проверка"
             self.nodes.insert("", "end", iid=label, values=(label,status))
         if old and self.nodes.exists(old[0]):
             self.nodes.selection_set(old[0])
@@ -172,7 +182,8 @@ class DenseQueueDialog(tk.Toplevel):
         self.next_probe_at = 0.0
 
     def tick_scheduler(self, rows):
-        codes = self.codes()
+        codes = tuple(c for c in self.codes() if node_label(c) not in
+                      {r.get("node") for r in rows if r["status"]=="running"})
         try:
             generation, probed_codes, key, results = self.probe_events.get_nowait()
         except Empty:
@@ -184,27 +195,31 @@ class DenseQueueDialog(tk.Toplevel):
                 ready = sum(threads is not None for _, threads in results)
                 self.node_state.set(f"Доступно узлов: {ready}/{len(codes)}" if ready else
                                     "Нет доступных узлов; повтор проверки через 10 с")
-                dispatch = eligible_pool_dispatch(self.store.rows(), key, enabled=self.auto.get(),
-                            busy=bool(self.app.research_busy()), current_codes=codes,
-                            probed_codes=probed_codes, results=results)
-                if dispatch is not None:
-                    row, (code, threads) = dispatch
-                    self.start_row(row, automatic=True, node_code=code)
+                if self.auto.get() and not self.app.research_busy():
+                    for row, code in parallel_plan(self.store.rows(), results, codes):
+                        if not self.auto.get():
+                            break
+                        self.start_row(row, automatic=True, node_code=code)
                 self.next_probe_at = time.monotonic() + 10
                 self.manual_probe = False
         if self.probe_active:
             return
-        if self.app.research_busy() or any(row["status"] == "running" for row in rows):
-            if self.auto.get():
-                self.node_state.set("Ожидание завершения активного задания")
+        if self.app.research_busy():
             return
-        row = next_queued(rows)
+        rows = self.store.rows()
+        running = [r for r in rows if r["status"] == "running"]
+        if any(not r.get("node") for r in running):
+            self.node_state.set("Восстановите старое прерванное задание")
+            return
+        busy = {r["node"] for r in running}
+        codes = tuple(c for c in codes if node_label(c) not in busy)
+        row = next((r for r in rows if r["status"]=="queued"),None)
         if not self.manual_probe and (not self.auto.get() or row is None):
             if self.auto.get() and row is None:
                 self.node_state.set("Нет новых заданий")
             return
         if not codes:
-            self.node_state.set("Добавьте вычислительный узел")
+            self.node_state.set("Все узлы заняты" if running else "Добавьте вычислительный узел")
             return
         if time.monotonic() < self.next_probe_at:
             return
@@ -265,24 +280,32 @@ class DenseQueueDialog(tk.Toplevel):
                 messagebox.showerror("Очередь","Исходное задание отсутствует или изменено.",parent=self)
             return
         try:
-            claimed = self.store.claim(row["id"])
-            self.app.dense_queue_active = (self.store,claimed["id"],claimed["attempts"],claimed["job_id"])
-            out = Path(claimed["result"])
-            self.app.start_research("dense-send",out,["--job",row["source"],"--output",out],
-                                    dense_action="send",node_code=node_code)
+            self.executor.start(row,node_code)
             self.app.append_log(f"Исполнитель плотного задания: {node_label(node_code)}\n")
-            if self.app.process is None:
-                self.app.finish_dense_queue(1)
         except Exception as exc:
-            if self.app.process is None:
-                self.app.finish_dense_queue(1)
             self.pause_auto("Не удалось запустить задание")
             if not automatic:
                 messagebox.showerror("Очередь",str(exc),parent=self)
 
+    def cancel_selected(self):
+        row = self.selected()
+        if row and row["id"] in self.executor.active:
+            self.pause_auto("Автозапуск приостановлен")
+            try:
+                self.executor.stop(row["id"])
+            except OSError as exc:
+                messagebox.showerror("Отмена",str(exc),parent=self)
+
+    def open_log(self):
+        row = self.selected()
+        if row and row["result"]:
+            log = Path(row["result"]).with_suffix(".log")
+            if log.is_file():
+                self.app.open_path_location(log)
+
     def recover(self):
         row = self.selected()
-        if not row or row["status"] != "running" or self.app.research_busy():
+        if not row or row["status"] != "running" or self.app.research_busy() or row["id"] in self.executor.active:
             return
         if messagebox.askyesno("Восстановление","Убедитесь, что предыдущий исполнитель и другое окно приложения остановлены. Пометить попытку прерванной?",parent=self):
             try:
