@@ -257,20 +257,22 @@ def main(argv=None):
             stream.reconfigure(encoding="utf-8",errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action",required=True)
-    for name in ("plan","run","assemble","refine"):
+    for name in ("plan","run","assemble","refine","send"):
         action = actions.add_parser(name)
         action.add_argument("--job",type=Path,required=True)
         action.add_argument("--output",type=Path,required=True)
-        action.add_argument("--openmvs-dir",type=Path,required=True)
+        if name != "send":
+            action.add_argument("--openmvs-dir",type=Path,required=True)
         action.add_argument("--cancel-file",type=Path)
         if name != "plan":
             action.add_argument("--plan",type=Path,required=True)
         if name == "plan":
             action.add_argument("--weights",type=int,nargs="+",required=True)
             action.add_argument("--batch-size",type=int,default=256)
-        elif name == "run":
+        elif name in ("run","send"):
             action.add_argument("--index",type=int,required=True)
-            action.add_argument("--threads",type=int,required=True)
+            if name == "run":
+                action.add_argument("--threads",type=int,required=True)
         elif name == "assemble":
             action.add_argument("--shards",type=Path,nargs="+",required=True)
         else:
@@ -282,6 +284,14 @@ def main(argv=None):
             report = create_plan(args.job,args.output,args.openmvs_dir,args.weights,args.batch_size,args.cancel_file)
         elif args.action == "run":
             report = run_shard(args.job,args.plan,args.output,args.openmvs_dir,args.index,args.threads,args.cancel_file)
+        elif args.action == "send":
+            from lan_features import Pairing
+            from lan_shards import submit_shard
+            pairing = Pairing.from_environment()
+            if pairing is None:
+                raise ValueError("Set SPATIAL_PHOTO_NODE to the pairing code")
+            report = submit_shard(args.job,args.plan,args.index,args.output,pairing,
+                                  lambda:check_cancel(args.cancel_file))
         elif args.action == "assemble":
             report = assemble(args.job,args.plan,args.shards,args.output,args.openmvs_dir,args.cancel_file)
         else:

@@ -1032,6 +1032,9 @@ class App(ResearchMixin):
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--initial-depth-shard"]:
+        from initial_depth_shards import main as shard_main
+        return shard_main(sys.argv[2:])
     if sys.argv[1:2] == ["--dense-job"]:
         from portable_dense import main as dense_job_main
         return dense_job_main(sys.argv[2:])

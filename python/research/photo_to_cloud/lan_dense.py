@@ -58,14 +58,25 @@ def unpack(archive_path, destination, kind, check=lambda: None):
     with ZipFile(archive_path) as archive:
         entries = archive.infolist()
         names = {entry.filename for entry in entries}
-        if len(entries) > MAX_FILES + 1 or len({n.casefold() for n in names}) != len(entries):
+        if len(entries) > MAX_FILES + 3 or len({n.casefold() for n in names}) != len(entries):
             raise ValueError("Too many or duplicate archive entries")
         if kind == "job":
             if "job.json" not in names or any(
                 n != "job.json" and not n.startswith(("workspace/images/", "workspace/sparse/"))
                 for n in names):
                 raise ValueError("Unexpected job files")
-        elif names != {"result.json", "dense.ply"}:
+        elif kind == "shard-job":
+            required = {"job.json","plan.json","assignment.json"}
+            if not required <= names or any(n not in required and
+                    not n.startswith(("workspace/images/","workspace/sparse/")) for n in names):
+                raise ValueError("Unexpected shard job files")
+        elif kind == "shard-result":
+            import re
+            if "shard.json" not in names or not 2 <= len(names) <= 1025 or any(
+                    n != "shard.json" and not re.fullmatch(r"maps/depth[0-9]{4,10}\.dmap",n)
+                    for n in names):
+                raise ValueError("Unexpected shard result files")
+        elif kind != "result" or names != {"result.json", "dense.ply"}:
             raise ValueError("Unexpected result files")
         if sum(e.file_size for e in entries) > MAX_ARCHIVE:
             raise ValueError("Dense archive exceeds LAN size limit")
