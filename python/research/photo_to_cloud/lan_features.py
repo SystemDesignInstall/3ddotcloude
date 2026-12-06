@@ -435,7 +435,7 @@ class NodeServer(HTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address, context: ssl.SSLContext, token: str, threads: int, pycolmap,
-                 dense_engine=None, shard_engine=None, shard_identity=None) -> None:
+                 dense_engine=None, shard_engine=None, shard_identity=None, shard_cache=None) -> None:
         self.context = context
         self.authorization = f"Bearer {token}"
         self.threads = threads
@@ -443,6 +443,7 @@ class NodeServer(HTTPServer):
         self.dense_engine = dense_engine
         self.shard_engine = shard_engine
         self.shard_identity = shard_identity
+        self.shard_cache = shard_cache
         super().__init__(address, NodeHandler)
 
     def get_request(self):
@@ -495,9 +496,9 @@ class NodeHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_POST(self) -> None:
-        from lan_shards import SHARD_PATH, serve_shard
-        if self.path == SHARD_PATH:
-            serve_shard(self)
+        from lan_shards import SHARD_PATH, SHARD_CACHED, serve_shard
+        if self.path in (SHARD_PATH,SHARD_CACHED):
+            serve_shard(self,cached=self.path == SHARD_CACHED)
             return
         from lan_dense import DENSE_PATH, serve
         if self.path == DENSE_PATH:
@@ -597,7 +598,10 @@ def main() -> int:
     parser.add_argument("--threads", type=int, default=recommended_threads())
     parser.add_argument("--dense-openmvs-dir", type=Path, help="Явно разрешить плотные задания с этим OpenMVS")
     parser.add_argument("--shard-openmvs-dir", type=Path, help="Эксперимент: явно разрешить пакеты камер с модифицированным CPU OpenMVS")
+    parser.add_argument("--shard-cache-gib",type=int,default=0,help="Кэш подготовленного проекта на время сеанса: 0–32 ГиБ, 0 выключен")
     args = parser.parse_args()
+    if not 0 <= args.shard_cache_gib <= 32 or (args.shard_cache_gib and args.shard_openmvs_dir is None):
+        parser.error("Кэш 0–32 ГиБ требует явно разрешённый shard OpenMVS.")
     if not 1 <= args.threads <= 64 or not 0 <= args.port <= 65535:
         parser.error("Потоки должны быть в диапазоне 1–64, порт в диапазоне 0–65535.")
     try:
@@ -616,8 +620,15 @@ def main() -> int:
         with TemporaryDirectory(prefix="spatial-photo-tls-") as directory:
             context, fingerprint = node_context(Path(directory))
         token = secrets.token_hex(16)
-        with NodeServer((args.host, args.port), context, token, args.threads, pycolmap, dense_engine,
-                        shard_engine, shard_identity) as server:
+        from contextlib import ExitStack
+        from shard_workspace_cache import WorkspaceCache
+        with ExitStack() as stack:
+            cache = None
+            if args.shard_cache_gib:
+                folder = stack.enter_context(TemporaryDirectory(prefix="spatial-shard-cache-"))
+                cache = WorkspaceCache(Path(folder),args.shard_cache_gib*1024**3)
+            server = stack.enter_context(NodeServer((args.host,args.port),context,token,args.threads,pycolmap,
+                        dense_engine,shard_engine,shard_identity,cache))
             port = server.server_port
             addresses = {server.server_address[0]}
             if addresses == {"0.0.0.0"}:

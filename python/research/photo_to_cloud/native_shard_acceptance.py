@@ -13,6 +13,7 @@ import subprocess
 import time
 
 from dense_comparison import compare_points, read_dense_xyz
+from initial_depth_refine import native_reuse_log, validate_reuse
 from depth_checkpoint import camera_ids, inspect_dmap
 from generate_test_images import generate
 from portable_dense import canonical, sha_file
@@ -107,9 +108,7 @@ def acceptance(engine, root):
         raise ValueError("Global initial depth barrier not satisfied")
     elapsed,log = execute([densifier,"-i",scene,"-o",fused_dir/"dense.mvs","--max-threads","4",*common,
                          "--fusion-mode","0","--geometric-iters","2"],fused_dir,fused_dir/"fusion.log")
-    reused = [int(x) for x in re.findall(r"Spatial cached initial depth-map: (\d+)",log)]
-    if sorted(reused) != ordered:
-        raise ValueError(f"Not all initial maps were reused: {reused}")
+    reused = validate_reuse(native_reuse_log(fused_dir),ids)
     collect_maps(fused_dir,ids,ids)
     qc = compare_points(read_dense_xyz(baseline_dir/"dense.ply"),read_dense_xyz(fused_dir/"dense.ply"))
 

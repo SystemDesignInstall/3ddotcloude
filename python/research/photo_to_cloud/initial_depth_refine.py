@@ -48,6 +48,15 @@ def validate_reuse(log, ids):
     return sorted(reused)
 
 
+def native_reuse_log(work):
+    # OpenMVS pauses its console listener while estimating maps, but its own
+    # file listener stays active. The work directory is fresh per attempt.
+    candidates = list(work.glob("DensifyPointCloud-*.log"))
+    if len(candidates) != 1 or not candidates[0].is_file():
+        raise ValueError("Expected exactly one native densifier log")
+    return candidates[0]
+
+
 def run_logged(args, cwd, log, cancel_file):
     check_cancel(cancel_file)
     with log.open("xb") as stream:
@@ -120,7 +129,8 @@ def refine(job, plan_dir, barrier, output, openmvs_dir, threads, cancel_file=Non
                         "--min-resolution","320","--max-resolution",str(resolution),
                         "--fusion-mode","0","--geometric-iters","2","--postprocess-dmaps","0",
                         "--remove-dmaps","0"],work,log,cancel_file)
-            reused = validate_reuse(log,ids)
+            native_log = native_reuse_log(work)
+            reused = validate_reuse(native_log,ids)
             verify_refined_maps(work,ids,check)
         except Exception:
             if log.is_file():
@@ -138,6 +148,7 @@ def refine(job, plan_dir, barrier, output, openmvs_dir, threads, cancel_file=Non
         with (stage/"dense.ply").open("xb") as stream:
             artifact = sha_file(cloud,check,stream)
         shutil.copyfile(log,stage/"refinement.log")
+        shutil.copyfile(native_log,stage/"native-refinement.log")
         report = {"schema":RESULT_SCHEMA,"job_id":plan["job_id"],"quality":plan["quality"],
                   "plan_id":plan["plan_id"],"initial_barrier_sha256":digest(saved),
                   "engine_binaries":engines,"threads":threads,"point_count":points,
