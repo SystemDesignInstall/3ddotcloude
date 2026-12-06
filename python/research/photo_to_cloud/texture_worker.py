@@ -342,18 +342,14 @@ def embed_external_glb_images(path: Path) -> Path:
 def _run_program(args: list[str], cwd: Path, cancel_file: Path | None = None) -> None:
     print("Запуск:", " ".join(args), flush=True)
     _check_cancel(cancel_file)
+    from native_process import launch, stop
     try:
-        process = subprocess.Popen(args, cwd=cwd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        process = launch(args, cwd)
     except OSError as exc:
         raise TextureError(f"Не удалось запустить {args[0]}: {exc}") from exc
     while process.poll() is None:
         if cancel_file is not None and cancel_file.exists():
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            stop(process)
             raise TextureCancelled("Создание текстурированной модели остановлено пользователем.")
         time.sleep(0.1)
     _check_cancel(cancel_file)

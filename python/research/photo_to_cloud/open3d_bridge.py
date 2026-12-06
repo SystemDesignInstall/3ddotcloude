@@ -1,9 +1,7 @@
 """Optional external Open3D process for the frozen desktop, with no pickle IPC."""
 import os
 from pathlib import Path
-import signal
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -25,60 +23,11 @@ np.save(sys.argv[2], np.asarray(indices, dtype=np.int64), allow_pickle=False)
 
 
 def launch(args, cwd):
-    env = dict(os.environ)
-    for key in ('PYTHONHOME', 'PYTHONPATH'):
-        env.pop(key, None)
-    if getattr(sys, 'frozen', False):
-        if 'LD_LIBRARY_PATH_ORIG' in env:
-            env['LD_LIBRARY_PATH'] = env['LD_LIBRARY_PATH_ORIG']
-        else:
-            env.pop('LD_LIBRARY_PATH', None)
-    kwargs = dict(cwd=cwd, env=env, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    if os.name != 'nt':
-        kwargs['start_new_session'] = True
-    if os.name == 'nt' and getattr(sys, 'frozen', False):
-        # PyInstaller's private DLL search directory must not leak into an
-        # independently installed interpreter. This worker launches serially.
-        import ctypes
-        kernel = ctypes.windll.kernel32
-        if not kernel.SetDllDirectoryW(None):
-            raise OSError('Cannot reset frozen DLL search directory')
-        try:
-            return subprocess.Popen(args, **kwargs)
-        finally:
-            kernel.SetDllDirectoryW(str(sys._MEIPASS))
-    return subprocess.Popen(args, **kwargs)
+    from native_process import launch as launch_native
+    return launch_native(args, cwd, clean_python=True)
 
 
-def stop(process):
-    if process.poll() is not None:
-        return
-    if os.name == 'nt':
-        # A Windows venv redirector may spawn the real interpreter.
-        tool = Path(os.environ.get('SystemRoot', r'C:\Windows'))/'System32'/'taskkill.exe'
-        try:
-            subprocess.run([str(tool), '/PID', str(process.pid), '/T', '/F'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=10)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    else:
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    if process.poll() is None:
-        process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        if os.name != 'nt':
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        process.kill()
-        process.wait()
+from native_process import stop
 
 
 def run(args, cwd, cancel_file):
