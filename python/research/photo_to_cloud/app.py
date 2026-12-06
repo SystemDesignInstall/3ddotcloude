@@ -221,6 +221,9 @@ class App(ResearchMixin):
             job_button(cloud_actions, "Проект из PLY…", self.export_session_project),
             job_button(cloud_actions, "Подготовить плотное задание…", self.prepare_dense_job),
             job_button(cloud_actions, "Отправить плотное задание…", self.send_dense_job),
+            job_button(cloud_actions, "Оптимизировать GLB…", self.optimize_glb),
+            job_button(cloud_actions, "Экспорт LAS/LAZ → COPC…", self.export_copc),
+            job_button(cloud_actions, "Статистическая очистка — Open3D…", self.statistical_cleanup_scan),
         )):
             button.grid(row=i//2, column=i%2, sticky="ew", padx=3, pady=4)
         self.queue_button = job_button(clouds, "Очередь плотных заданий…", self.open_dense_queue)
@@ -992,7 +995,8 @@ class App(ResearchMixin):
         if self.process and self.cancel_file is not None:
             try:
                 self.cancel_requested = True
-                if self.current_task in ("research-dense-create", "research-dense-send", "research-hip-replay"):
+                if self.current_task in ("research-dense-create", "research-dense-send", "research-hip-replay",
+                                         "research-optimize-glb", "research-export-copc"):
                     self.cancel_file.write_text("cancel\n", encoding="ascii")
                 elif self.current_task and self.current_task.startswith("research-"):
                     # Research workers write only to new output directories.

@@ -318,6 +318,77 @@ class ResearchMixin:
         if dialog is not None and dialog.winfo_exists():
             dialog.on_finished(status)
 
+    def export_visual_derivative(self, operation):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        glb = operation == 'optimize-glb'
+        source = filedialog.askopenfilename(parent=self.root,
+            title='Исходная модель GLB' if glb else 'Исходное облако LAS 1.4 / LAZ',
+            filetypes=[('GLB', '*.glb')] if glb else [('LAS / LAZ', '*.las *.laz')])
+        if not source:
+            return
+        engine = filedialog.askopenfilename(parent=self.root,
+            title='Проверенный gltfpack' if glb else 'Проверенный PDAL CLI',
+            filetypes=[('Программа', '*.exe'), ('Все файлы', '*')])
+        if not engine:
+            return
+        if glb:
+            percent = simpledialog.askinteger('Оптимизация GLB',
+                'Целевой процент треугольников (100 — без упрощения). Только визуальная копия.',
+                minvalue=1, maxvalue=100, initialvalue=100, parent=self.root)
+            if percent is None:
+                return
+            extra = ['--ratio', percent / 100]
+        else:
+            try:
+                threads = int(self.threads.get())
+                if not 1 <= threads <= 64:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                messagebox.showerror('Потоки CPU', 'Укажите число потоков от 1 до 64.', parent=self.root)
+                return
+            extra = ['--threads', threads]
+        out = self.research_destination(operation)
+        if out is not None:
+            self.start_research(operation, out, [source, out, engine, *extra])
+
+    def optimize_glb(self):
+        self.export_visual_derivative('optimize-glb')
+
+    def export_copc(self):
+        self.export_visual_derivative('export-copc')
+
+    def statistical_cleanup_scan(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        # The portable executable intentionally does not distribute Open3D.
+        import importlib.util
+        if getattr(sys, 'frozen', False) or importlib.util.find_spec('open3d') is None:
+            messagebox.showinfo('Open3D — опциональный движок',
+                'Для статистической очистки запустите исходное приложение в отдельном '
+                'Python 3.12 окружении с Open3D 0.19.0. Обычная очистка PLY доступна без него.',
+                parent=self.root)
+            return
+        source = self.research_pick_ply('Облако для статистической очистки')
+        if not source:
+            return
+        neighbors = simpledialog.askinteger('Open3D', 'Число соседей (2–256)',
+            initialvalue=20, minvalue=2, maxvalue=256, parent=self.root)
+        if neighbors is None:
+            return
+        ratio = simpledialog.askfloat('Open3D', 'Порог стандартного отклонения',
+            initialvalue=2.0, minvalue=.01, maxvalue=100, parent=self.root)
+        if ratio is None:
+            return
+        retained = simpledialog.askinteger('Защита деталей', 'Минимальный процент оставшихся точек',
+            initialvalue=85, minvalue=1, maxvalue=100, parent=self.root)
+        if retained is None:
+            return
+        out = self.research_destination('clean-statistical')
+        if out is not None:
+            self.start_research('clean', out, [source, out, '--statistical-neighbors', neighbors,
+                '--statistical-std-ratio', ratio, '--min-retained', retained/100])
+
     def replay_hip_dense(self):
         if self.research_busy() or self.dense_queue_running():
             return
@@ -398,7 +469,7 @@ class ResearchMixin:
             environment['SPATIAL_PHOTO_NODE'] = node_code
         command = (dense_job_command(dense_action, args, cancel_file) if dense_action
                    else research_command(operation, [*args, '--cancel-file', cancel_file]
-                                         if operation == 'hip-replay' else args))
+                                         if operation in ('hip-replay', 'optimize-glb', 'export-copc') else args))
         try:
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
@@ -440,6 +511,24 @@ class ResearchMixin:
                 self.preview_button.configure(state='normal')
                 self.status.set(f"Второй ПК: получено {report['point_count']} точек. Масштаб исходных камер не изменён.")
                 return
+        if code == 0 and task in ('research-optimize-glb', 'research-export-copc'):
+            try:
+                glb = task == 'research-optimize-glb'
+                artifact = self.result_dir / ('visual.glb' if glb else 'cloud.copc.laz')
+                path = self.result_dir/'report.json'
+                if path.stat().st_size > 64 * 1024**2:
+                    raise ValueError('report too large')
+                report = json.loads(path.read_text(encoding='utf-8'))
+                expected = 'meshoptimizer/gltfpack' if glb else 'PDAL writers.copc'
+                if (report.get('backend') != expected or not artifact.is_file()
+                        or artifact.stat().st_size == 0):
+                    raise ValueError('invalid export')
+                self.preview_button.configure(state='disabled')
+                self.status.set('Визуальная копия GLB готова; исходная модель сохранена.' if glb
+                    else 'COPC готов; проверены заголовки, точность не подтверждена.')
+                return
+            except (OSError, ValueError, AttributeError):
+                pass
         if code == 0 and task == 'research-hip-replay':
             try:
                 path = self.result_dir/'report.json'
