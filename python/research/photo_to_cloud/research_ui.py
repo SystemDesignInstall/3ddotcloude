@@ -284,13 +284,10 @@ class ResearchMixin:
         if settings is None:
             return
         job,engine,threads,batch,selected,source_mode,quality = settings
-        if source_mode != 'job':
-            messagebox.showerror('Контрольные результаты','Для возобновления выберите готовое плотное задание.',parent=self.root)
-            return
         if not messagebox.askyesno('Контрольные результаты',
                 'Выберите отдельную папку для хранения готовых пакетов. '
                 'Она сохраняется после завершения и может занимать много места. '
-                'Для продолжения выберите ту же папку и исходный размер пакета.',parent=self.root):
+                'Для продолжения выберите ту же папку, исходные фото или задание, качество и размер пакета.',parent=self.root):
             return
         resume = filedialog.askdirectory(title='Папка контрольных результатов',parent=self.root)
         if not resume:
@@ -298,7 +295,7 @@ class ResearchMixin:
         out = self.research_destination('distributed-depth')
         if out is not None:
             self.start_research('distributed-depth',out,
-                ['--job',job,'--output',out,'--openmvs-dir',engine,
+                [*(['--images',job,'--quality',quality] if source_mode == 'photos' else ['--job',job]),'--output',out,'--openmvs-dir',engine,
                  '--threads',threads,'--batch-size',batch,'--resume-dir',resume],shard_codes=selected)
 
     def research_busy(self):

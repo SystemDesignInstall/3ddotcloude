@@ -362,11 +362,14 @@ def main(argv=None):
             from distributed_depth import coordinate, coordinate_photos, pool_from_environment
             pool = pool_from_environment()
             if args.resume_dir is not None:
-                if args.job is None:
-                    raise ValueError("Resume requires a prepared job; use prepare-photos first")
-                from resumable_depth import coordinate_resumable
-                report = coordinate_resumable(args.job,args.output,args.openmvs_dir,pool,
-                    args.threads,args.batch_size,args.resume_dir,args.cancel_file)
+                if args.images is not None:
+                    from resumable_photos import coordinate_resumable_photos
+                    report = coordinate_resumable_photos(args.images,args.output,args.openmvs_dir,pool,
+                        args.threads,args.batch_size,args.quality,args.resume_dir,args.cancel_file)
+                else:
+                    from resumable_depth import coordinate_resumable
+                    report = coordinate_resumable(args.job,args.output,args.openmvs_dir,pool,
+                        args.threads,args.batch_size,args.resume_dir,args.cancel_file)
             elif args.images is not None:
                 report = coordinate_photos(args.images,args.output,args.openmvs_dir,pool,
                                            args.threads,args.batch_size,args.quality,args.cancel_file)
