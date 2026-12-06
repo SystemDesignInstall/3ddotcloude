@@ -11,7 +11,7 @@ import time
 
 from lan_features import Pairing
 from mesh_worker import inspect_mesh, publish_without_replacement
-from reconstruct import (MAX_THREADS, OPENMVS_QUALITY, ReconstructionCancelled, ReconstructionError,
+from reconstruct import (MAX_THREADS, MATCHING_STRATEGIES, OPENMVS_QUALITY, ReconstructionCancelled, ReconstructionError,
                          check_cancel, executable, image_paths, recommended_threads,
                          reconstruct, run_program, save_report)
 from texture_worker import TextureCancelled, build_textured_model
@@ -19,7 +19,8 @@ from texture_worker import TextureCancelled, build_textured_model
 
 def build_model(images: Path, output: Path, threads: int, openmvs_dir: Path | None,
                 cancel_file: Path | None = None, *, quality_profile: str = "fast",
-                pairing: Pairing | None = None, reuse_features: bool = False) -> None:
+                pairing: Pairing | None = None, reuse_features: bool = False,
+                matching_strategy: str = "exhaustive") -> None:
     images = images.expanduser().resolve()
     output = output.expanduser().resolve()
     if not 1 <= threads <= MAX_THREADS:
@@ -50,7 +51,7 @@ def build_model(images: Path, output: Path, threads: int, openmvs_dir: Path | No
     started = time.monotonic()
     reconstruct(images, output, "dense-cpu", threads, openmvs_dir=openmvs_dir,
                 cancel_file=cancel_file, quality_profile=quality_profile, pairing=pairing,
-                reuse_features=reuse_features)
+                reuse_features=reuse_features, matching_strategy=matching_strategy)
 
     mesh_path = output / "model-mesh.ply"
     stage = "mesh"
@@ -95,13 +96,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threads", type=int, default=recommended_threads())
     parser.add_argument("--openmvs-dir", type=Path)
     parser.add_argument("--quality", choices=OPENMVS_QUALITY, default="fast")
+    parser.add_argument("--matching-strategy", choices=MATCHING_STRATEGIES, default="exhaustive")
     parser.add_argument("--reuse-features", action="store_true")
     parser.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         build_model(args.images, args.output, args.threads, args.openmvs_dir, args.cancel_file,
                     quality_profile=args.quality, pairing=Pairing.from_environment(),
-                    reuse_features=args.reuse_features)
+                    reuse_features=args.reuse_features, matching_strategy=args.matching_strategy)
     except (ReconstructionCancelled, TextureCancelled) as exc:
         print(str(exc), file=sys.stderr, flush=True)
         return 130

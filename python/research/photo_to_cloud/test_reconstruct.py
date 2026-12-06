@@ -41,6 +41,29 @@ class PhotoCloudSafetyTests(unittest.TestCase):
         self.assertEqual(reconstruct.recommended_threads(32, 2 * gib, 16), 1)
         self.assertEqual(reconstruct.recommended_threads(1, 64 * gib, 1), 1)
 
+    def test_sequential_quality_retry(self):
+        def model(n=10, points=100, error=0.5):
+            return SimpleNamespace(num_reg_images=lambda: n, num_points3D=lambda: points,
+                                   compute_mean_reprojection_error=lambda: error)
+        self.assertIsNone(reconstruct.sequential_retry_reason({0: model()}, 10))
+        self.assertEqual(reconstruct.sequential_retry_reason({}, 10), "no_camera_model")
+        self.assertEqual(reconstruct.sequential_retry_reason({0: model(7)}, 10), "insufficient_registered_images")
+        self.assertEqual(reconstruct.sequential_retry_reason({0: model(points=0)}, 10), "no_points")
+        self.assertEqual(reconstruct.sequential_retry_reason({0: model(error=3)}, 10), "reprojection_error")
+        self.assertEqual(reconstruct.sequential_retry_reason({0: model(), 1: model()}, 10), "multiple_components")
+
+    def test_reset_matches_preserves_features(self):
+        path = self.root / "pairs.db"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript("CREATE TABLE matches (pair_id INTEGER); INSERT INTO matches VALUES(1);"
+                             "CREATE TABLE two_view_geometries(pair_id INTEGER); INSERT INTO two_view_geometries VALUES(1);"
+                             "CREATE TABLE descriptors(data BLOB); INSERT INTO descriptors VALUES(X'FF');")
+        reconstruct.reset_matches(path)
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM matches").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM two_view_geometries").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT data FROM descriptors").fetchone()[0], b"\xff")
+
     def test_worker_command_passes_explicit_threads(self):
         import app
 

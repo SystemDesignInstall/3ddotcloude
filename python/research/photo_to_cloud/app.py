@@ -112,6 +112,7 @@ class App(ResearchMixin):
         self.mode = tk.StringVar(value=next(iter(MODES)))
         self.model_quality = tk.StringVar(value=next(iter(MODEL_QUALITY)))
         self.reuse_features = tk.BooleanVar(value=False)
+        self.sequential_matching = tk.BooleanVar(value=False)
         from reconstruct import MAX_THREADS, recommended_threads
         self.threads = tk.StringVar(value=str(recommended_threads()))
         self.status = tk.StringVar(value="Выберите фотографии и папку результата")
@@ -172,6 +173,8 @@ class App(ResearchMixin):
         self.cloud_start_button.pack(anchor="w", pady=(8, 2))
         ttk.Checkbutton(photo, text="Повторно использовать SIFT и сопоставления CPU (локальный кэш)",
                         variable=self.reuse_features).pack(anchor="w", pady=(4, 0))
+        ttk.Checkbutton(photo, text="Последовательные кадры (CPU, эксперимент; имена в порядке съёмки)",
+                        variable=self.sequential_matching).pack(anchor="w", pady=(4, 0))
         ttk.Label(photo, text="Масштаб результата по одним фотографиям неизвестен.",
                   wraplength=660).pack(anchor="w", pady=(6, 0))
 
@@ -448,6 +451,9 @@ class App(ResearchMixin):
             messagebox.showerror("Не выбраны папки", "Выберите папку с фотографиями и папку результата.")
             return
         mode = "dense-cpu" if model else MODES[self.mode.get()]
+        if self.sequential_matching.get() and mode == "dense-opencl":
+            messagebox.showerror("Режим сопоставления", "Для AMD OpenCL снимите флажок последовательных кадров.")
+            return
         openmvs = self.openmvs.get().strip()
         if mode == "dense-cpu" and not openmvs and (not model or os.name != "nt"):
             messagebox.showerror("Нужен OpenMVS", "Выберите папку с программами OpenMVS.")
@@ -490,6 +496,8 @@ class App(ResearchMixin):
         environment.pop(PAIRING_ENV, None)
         if self.reuse_features.get():
             command.append("--reuse-features")
+        if self.sequential_matching.get():
+            command += ["--matching-strategy", "sequential"]
         if self.node_code:
             environment[PAIRING_ENV] = self.node_code
         try:

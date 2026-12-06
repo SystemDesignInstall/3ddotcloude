@@ -45,7 +45,7 @@ def run_project(command: list[str], images: Path, root: Path, label: str) -> tup
 
 
 def start_project(command: list[str], images: Path, root: Path, label: str, code: str = "", *,
-                  reuse_features: bool = False) -> subprocess.Popen:
+                  reuse_features: bool = False, matching_strategy: str = "exhaustive") -> subprocess.Popen:
     environment = os.environ.copy()
     environment["PYTHONUTF8"] = "1"
     environment.pop(PAIRING_ENV, None)
@@ -54,7 +54,7 @@ def start_project(command: list[str], images: Path, root: Path, label: str, code
     with (root / f"{label}.log").open("wb") as log:
         return subprocess.Popen(
             command + ["--worker", "--images", str(images), "--output", str(root / label), "--threads", "2"]
-            + (["--reuse-features"] if reuse_features else []),
+            + (["--reuse-features"] if reuse_features else []) + ["--matching-strategy", matching_strategy],
             env=environment, stdout=log, stderr=subprocess.STDOUT,
         )
 
@@ -162,6 +162,13 @@ def verify_lan_reconstruction(command: list[str], images: Path, root: Path) -> N
     assert feature_rows(first_db) == feature_rows(second_db) == expected_rows
     assert second["registered_images"] == first["registered_images"] == baseline["registered_images"]
     assert second["verified_matches"] == first["verified_matches"]
+    sequential, sequential_db = collect_project(start_project(command, images, root, "sequence", reuse_features=True,
+                                                matching_strategy="sequential"), root, "sequence")
+    assert sequential["matching_strategy"]["requested"] == "sequential", sequential
+    assert sequential["matching_strategy"]["effective"] in ("sequential", "exhaustive"), sequential
+    assert sequential["matching_cache"]["status"] == "unsupported_strategy", sequential
+    assert sequential["registered_images"] >= 3 and sequential["point_count"] > 0, sequential
+    assert feature_rows(sequential_db) == expected_rows
 
 
 class LanFeaturesTests(unittest.TestCase):

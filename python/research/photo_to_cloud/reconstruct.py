@@ -30,6 +30,8 @@ from hardware_profile import (
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".cr2"}
 MODES = ("sparse-cpu", "dense-cpu", "dense-amd", "dense-opencl")
+MATCHING_STRATEGIES = ("exhaustive", "sequential")
+SEQUENTIAL_OVERLAP = 10
 OPENMVS_QUALITY = {
     "fast": (2, 1280),
     "detail": (1, 2560),
@@ -108,6 +110,29 @@ def match_with_opencl_fallback(database: Path, opencl_match, cpu_match, logger=p
                     "fallback_reason": reason, "statistics": verified_match_statistics(database)}
     finally:
         backup.unlink(missing_ok=True)
+
+
+def reset_matches(database: Path) -> None:
+    """Discard only pair results, leaving calibration and features intact."""
+    with sqlite3.connect(database) as connection:
+        connection.execute("DELETE FROM two_view_geometries")
+        connection.execute("DELETE FROM matches")
+
+
+def sequential_retry_reason(models, input_count: int) -> str | None:
+    if not models:
+        return "no_camera_model"
+    if len(models) != 1:
+        return "multiple_components"
+    model = next(iter(models.values()))
+    if model.num_reg_images() < max(3, input_count * QUALITY_WARN_REGISTERED_RATIO):
+        return "insufficient_registered_images"
+    if model.num_points3D() < 1:
+        return "no_points"
+    error = _finite_float(model.compute_mean_reprojection_error())
+    if error is None or error > QUALITY_WARN_MEAN_REPROJECTION_ERROR_PX:
+        return "reprojection_error"
+    return None
 
 
 def source_image_name(model_name: str, image_mapping: list[dict] | None = None) -> str:
@@ -499,9 +524,12 @@ def save_report(path: Path, report: dict) -> None:
 def reconstruct(images: Path, output: Path, mode: str, threads: int,
                 openmvs_dir: Path | None = None, colmap: Path | None = None,
                 cancel_file: Path | None = None, *, quality_profile: str = "fast",
-                pairing: Pairing | None = None, reuse_features: bool = False) -> dict:
+                pairing: Pairing | None = None, reuse_features: bool = False,
+                matching_strategy: str = "exhaustive") -> dict:
     if mode not in MODES or threads < 1 or threads > MAX_THREADS:
         raise ReconstructionError("Некорректный режим или число потоков (1–64).")
+    if matching_strategy not in MATCHING_STRATEGIES or (matching_strategy == "sequential" and mode == "dense-opencl"):
+        raise ReconstructionError("Последовательное сопоставление доступно только для CPU-сопоставления.")
     if quality_profile not in OPENMVS_QUALITY or (quality_profile != "fast" and mode != "dense-cpu"):
         raise ReconstructionError("Выбранный профиль качества доступен только для плотного расчёта OpenMVS.")
 
@@ -667,7 +695,44 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
 
         matching_started = time.monotonic()
         report["matching_cache"] = {"status": "disabled", "published": False}
-        if mode == "dense-opencl":
+        pairing_report = {"requested": matching_strategy, "effective": "exhaustive",
+                          "fallback_reason": None, "full_pair_count": len(image_names) * (len(image_names) - 1) // 2}
+        report["matching_strategy"] = pairing_report
+
+        def fallback_exhaustive(reason):
+            check()
+            pairing_report["effective"] = "exhaustive"
+            pairing_report["fallback_reason"] = reason
+            print(f"Последовательный режим не принят ({reason}); полный перебор CPU.", flush=True)
+            reset_matches(db)
+            match_on_cpu()
+            check()
+            report["compute_backends"]["feature_matching"] = "CPU exhaustive fallback"
+            return verified_match_statistics(db)
+
+        if matching_strategy == "sequential":
+            pairing_report.update(effective="sequential", overlap=SEQUENTIAL_OVERLAP,
+                                  quadratic_overlap=False, loop_detection=False,
+                                  order="lexicographic working image names")
+            if reuse_features:
+                report["matching_cache"]["status"] = "unsupported_strategy"
+            report["compute_backends"]["feature_matching"] = "CPU sequential"
+            print("2/4. Сопоставление соседних кадров (CPU)...", flush=True)
+            try:
+                pairing_options = pycolmap.SequentialPairingOptions()
+                pairing_options.overlap = SEQUENTIAL_OVERLAP
+                pairing_options.quadratic_overlap = False
+                pairing_options.loop_detection = False
+                pycolmap.match_sequential(db, matching_options=matching, pairing_options=pairing_options,
+                                          device=pycolmap.Device.cpu, cancellation_token=watch.token)
+                check()
+                match_stats = verified_match_statistics(db)
+                pairing_report["initial_verified_pairs"] = match_stats["verified_image_pairs"]
+            except RuntimeError as exc:
+                match_stats = fallback_exhaustive("sequential_matcher_error: " + str(exc)[:300])
+            if pairing_report["effective"] == "sequential" and match_stats["verified_image_pairs"] == 0:
+                match_stats = fallback_exhaustive("no_verified_pairs")
+        elif mode == "dense-opencl":
             if reuse_features:
                 report["matching_cache"]["status"] = "unsupported_backend"
             print("2/4. Сопоставление фотографий на AMD OpenCL (эксперимент; при сбое — CPU)...", flush=True)
@@ -745,9 +810,31 @@ def reconstruct(images: Path, output: Path, mode: str, threads: int,
         # COLMAP must read the same working copies that were registered in the
         # database. For CR2 inputs these live under prepared_images, not the
         # original source directory.
+        mapping_started = time.monotonic()
         models = pycolmap.incremental_mapping(db, processing_images, sparse, options=mapping,
                                               cancellation_token=watch.token)
         check_cancel(cancel_file)
+        if pairing_report["effective"] == "sequential":
+            retry_reason = sequential_retry_reason(models, len(image_names))
+            pairing_report["initial_registered_images"] = max(
+                (model.num_reg_images() for model in models.values()), default=0)
+            pairing_report["initial_mapping_seconds"] = round(time.monotonic() - mapping_started, 3)
+            if retry_reason:
+                retry_started = time.monotonic()
+                # Preserve the first attempt for diagnosis; never merge its models
+                # into the full-matching reconstruction.
+                sparse.rename(output / "sparse-sequential-attempt")
+                sparse.mkdir()
+                models = None
+                match_stats = fallback_exhaustive(retry_reason)
+                report["feature_matching_seconds"] += round(time.monotonic() - retry_started, 3)
+                report["verified_matches"] = match_stats
+                save_report(report_path, report)
+                if match_stats["verified_image_pairs"] > 0:
+                    models = pycolmap.incremental_mapping(db, processing_images, sparse, options=mapping,
+                                                         cancellation_token=watch.token)
+                    check()
+        report["camera_mapping_seconds"] = round(time.monotonic() - mapping_started, 3)
         if not models:
             message = "Подтверждённые пары найдены, но COLMAP не смог собрать из них модель камер."
             report["reconstruction_quality"] = failed_reconstruction_quality(
@@ -883,13 +970,14 @@ def main() -> int:
                         help=f"Потоки CPU (по умолчанию: {recommended_threads()}, максимум: {MAX_THREADS})")
     parser.add_argument("--openmvs-dir", type=Path)
     parser.add_argument("--colmap", type=Path)
+    parser.add_argument("--matching-strategy", choices=MATCHING_STRATEGIES, default="exhaustive")
     parser.add_argument("--reuse-features", action="store_true", help="Локальный кэш признаков SIFT")
     parser.add_argument("--cancel-file", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         reconstruct(args.images, args.output, args.mode, args.threads, args.openmvs_dir,
                     args.colmap, args.cancel_file, pairing=Pairing.from_environment(),
-                    reuse_features=args.reuse_features)
+                    reuse_features=args.reuse_features, matching_strategy=args.matching_strategy)
         return 0
     except ReconstructionCancelled as exc:
         print(str(exc), file=sys.stderr, flush=True)
