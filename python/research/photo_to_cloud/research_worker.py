@@ -50,6 +50,10 @@ def main(argv=None):
     erp.add_argument('--size', type=int, default=640)
     erp.add_argument('--fov', type=float, default=100.)
     erp.add_argument('--max-groups', type=int, default=200)
+    rig = sub.add_parser('erp-rig')
+    rig.add_argument('manifest', type=Path)
+    rig.add_argument('output', type=Path)
+    rig.add_argument('--window', type=int, default=3)
     combined = sub.add_parser('merge')
     for name in ('source', 'target', 'output'):
         combined.add_argument(name, type=Path)
@@ -95,6 +99,10 @@ def main(argv=None):
             from spherical_video import extract
             report = extract(**args)
             report = {k:v for k,v in report.items() if k != 'groups'}
+        elif operation == 'erp-rig':
+            from erp_rig import export_rig
+            report = export_rig(**args)
+            report = {k:v for k,v in report.items() if k != 'images_by_group'}
         elif operation == 'merge':
             report = run_merge(**args)
         elif operation == 'auto-sessions':

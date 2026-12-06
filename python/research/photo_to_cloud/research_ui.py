@@ -77,6 +77,12 @@ class ResearchMixin:
     def import_spherical_video(self):
         if self.research_busy():
             return
+        prepare = messagebox.askyesnocancel('Видео 360°',
+            'Да: извлечь виртуальные кадры из ERP-видео.\nНет: экспортировать готовые кадры как COLMAP rig.\nРеконструкция пока не запускается.', parent=self.root)
+        if prepare is None:
+            return
+        if not prepare:
+            return self.export_spherical_rig()
         if not messagebox.askyesno('Видео 360°',
                 'Выберите уже сшитое сферическое видео ERP 2:1.\nНе исходный INSV и не обычное видео.\nВиртуальные кадры пока не подключены к реконструкции.',
                 parent=self.root):
@@ -96,6 +102,22 @@ class ResearchMixin:
         out = self.research_destination('erp-video')
         if out is not None:
             self.start_research('erp-video',out,[source,out,'--sample-seconds',interval,'--size',size])
+
+    def export_spherical_rig(self):
+        if self.research_busy():
+            return
+        manifest = filedialog.askopenfilename(title='Манифест подготовленных кадров 360°', parent=self.root,
+                                              filetypes=[('JSON', '*.json')])
+        if not manifest:
+            return
+        window = simpledialog.askinteger('Окно сопоставления',
+            'Количество следующих групп для сопоставления (1–10).',
+            initialvalue=3,minvalue=1,maxvalue=10,parent=self.root)
+        if window is None:
+            return
+        out = self.research_destination('erp-rig')
+        if out is not None:
+            self.start_research('erp-rig',out,[manifest,out,'--window',window])
 
     def merge_scans(self):
         if self.research_busy():
@@ -281,6 +303,16 @@ class ResearchMixin:
             self.preview_button.configure(state='disabled')
             self.status.set('Обработка остановлена. Возможны частичные файлы.')
             return
+        if code == 0 and task == 'research-erp-rig':
+            try:
+                report = json.loads((self.result_dir/'rig_report.json').read_text(encoding='utf-8'))
+                if report['status'] != 'prepared_not_reconstructed':
+                    raise ValueError('missing rig export')
+                self.status.set(f"Rig подготовлен: {report['groups']} групп, {report['images']} кадров. Реконструкция ещё не выполнена.")
+                self.append_log(f"\nCOLMAP rig: {self.result_dir}\n")
+                return
+            except (OSError,ValueError,KeyError):
+                pass
         if code == 0 and task == 'research-erp-video':
             try:
                 manifest = json.loads((self.result_dir/'manifest.json').read_text(encoding='utf-8'))

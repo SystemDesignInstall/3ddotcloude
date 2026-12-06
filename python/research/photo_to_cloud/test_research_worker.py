@@ -149,6 +149,31 @@ class ResearchWorkerTests(unittest.TestCase):
                 self.assertEqual(digest(out/view['file']),view['sha256'])
         self.invoke('erp-video',source,out,expected=1)
 
+    def test_erp_rig_export(self):
+        from test_spherical_video import video
+        import pycolmap
+        source = self.root/'rig sphere.avi'
+        video(source)
+        prepared = self.root/'prepared'
+        self.invoke('erp-video',source,prepared,'--sample-seconds','.25','--size','64')
+        out = self.root/'rig result'
+        self.invoke('erp-rig',prepared/'manifest.json',out,'--window','1')
+        report = json.loads((out/'rig_report.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['groups'],5)
+        self.assertEqual(report['images'],30)
+        self.assertEqual(report['candidate_pairs'],144)
+        config = pycolmap.read_rig_config(out/'rig_config.json')
+        self.assertEqual(len(config),1)
+        self.assertEqual(len(config[0].cameras),6)
+        self.assertEqual(sum(c.ref_sensor for c in config[0].cameras),1)
+        for c in config[0].cameras:
+            self.assertIsNotNone(c.camera)
+            np.testing.assert_allclose(c.camera.params[2:],[32,32])
+            if not c.ref_sensor:
+                np.testing.assert_allclose(c.cam_from_rig.translation,[0,0,0])
+        self.assertEqual(digest(out/'rig_config.json'),report['rig_config_sha256'])
+        self.invoke('erp-rig',prepared/'manifest.json',out,expected=1)
+
     def test_invalid_input(self):
         out = self.root/'missing result'
         self.invoke('video', self.root/'missing.avi', out, expected=1)
