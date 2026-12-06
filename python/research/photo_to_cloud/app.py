@@ -232,6 +232,7 @@ class App(ResearchMixin):
         self.queue_button.pack(anchor="w", pady=4)
         self.distributed_button = job_button(clouds, "Распределённое плотное облако (эксперимент)…", self.start_distributed_depth)
         self.distributed_button.pack(anchor="w", pady=4)
+        job_button(clouds, "Возобновляемый распределённый расчёт…", self.start_resumable_depth).pack(anchor="w", pady=4)
         ttk.Label(clouds, text="Регистрация, автоматическое объединение и очистка — исследовательские операции.",
                   wraplength=650).pack(anchor="w", pady=(8, 0))
 

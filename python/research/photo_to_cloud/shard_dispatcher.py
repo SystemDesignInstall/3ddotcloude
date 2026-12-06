@@ -20,11 +20,11 @@ from reconstruct import ReconstructionCancelled, check_cancel
 MAX_NODES = 8
 
 
-def dispatch(job, plan_dir, output, nodes, cancel_file=None):
-    if not 1 <= len(nodes) <= MAX_NODES:
+def dispatch(job, plan_dir, output, nodes, cancel_file=None, *, local_execute=None):
+    if not 1 <= len(nodes) + int(local_execute is not None) <= MAX_NODES:
         raise ValueError("Provide 1–8 trusted nodes")
     endpoints = {(n.host.casefold(),n.port) for n in nodes}
-    if len(endpoints) != len(nodes):
+    if len(endpoints) != len(nodes) or len({n.fingerprint for n in nodes}) != len(nodes):
         raise ValueError("Duplicate node endpoint")
     job,plan_dir = (Path(p).resolve(strict=True) for p in (job,plan_dir))
     raw = Path(output).expanduser().absolute()
@@ -62,13 +62,16 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
     def worker(number,node):
         nonlocal in_flight
         check()
-        try:
-            health = capability(node)
-        except Exception:
-            return {"node":number,"state":"unavailable","shards":[]}
-        if (health.get("enabled") is not True
-                or health.get("engine_binaries") != plan["engine_binaries"]):
-            return {"node":number,"state":"incompatible","shards":[]}
+        if node is not None:
+            try:
+                health = capability(node)
+            except ReconstructionCancelled:
+                raise
+            except Exception:
+                return {"node":number,"state":"unavailable","shards":[]}
+            if (health.get("enabled") is not True
+                    or health.get("engine_binaries") != plan["engine_binaries"]):
+                return {"node":number,"state":"incompatible","shards":[]}
         completed = []
         while True:
             check()
@@ -82,7 +85,10 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
                 in_flight += 1
             target = folder/f"shard-{index:06d}"
             try:
-                submit_shard(job,plan_dir,index,target,node,check)
+                if node is None:
+                    local_execute(index,target)
+                else:
+                    submit_shard(job,plan_dir,index,target,node,check)
                 verify_shard(plan,target,index,check)
             except ReconstructionCancelled:
                 raise
@@ -102,8 +108,9 @@ def dispatch(job, plan_dir, output, nodes, cancel_file=None):
 
     node_reports = []
     if pending:
-        with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
-            futures = [pool.submit(worker,i,node) for i,node in enumerate(nodes)]
+        workers = ([None] if local_execute is not None else []) + list(nodes)
+        with ThreadPoolExecutor(max_workers=len(workers)) as pool:
+            futures = [pool.submit(worker,i,node) for i,node in enumerate(workers)]
             for future in futures:
                 node_reports.append(future.result())
         for report in node_reports:

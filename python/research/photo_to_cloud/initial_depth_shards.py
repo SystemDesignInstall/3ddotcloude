@@ -324,6 +324,7 @@ def main(argv=None):
         elif name == "assemble":
             action.add_argument("--shards",type=Path,nargs="+",required=True)
         elif name == "coordinate":
+            action.add_argument("--resume-dir",type=Path)
             action.add_argument("--threads",type=int,required=True)
             action.add_argument("--batch-size",type=int,default=256)
         else:
@@ -347,8 +348,13 @@ def main(argv=None):
             report = assemble(args.job,args.plan,args.shards,args.output,args.openmvs_dir,args.cancel_file)
         elif args.action == "coordinate":
             from distributed_depth import coordinate, pool_from_environment
-            report = coordinate(args.job,args.output,args.openmvs_dir,pool_from_environment(),
-                                args.threads,args.batch_size,args.cancel_file)
+            if args.resume_dir is not None:
+                from resumable_depth import coordinate_resumable
+                report = coordinate_resumable(args.job,args.output,args.openmvs_dir,pool_from_environment(),
+                    args.threads,args.batch_size,args.resume_dir,args.cancel_file)
+            else:
+                report = coordinate(args.job,args.output,args.openmvs_dir,pool_from_environment(),
+                                    args.threads,args.batch_size,args.cancel_file)
         else:
             from initial_depth_refine import refine
             report = refine(args.job,args.plan,args.barrier,args.output,args.openmvs_dir,args.threads,args.cancel_file)

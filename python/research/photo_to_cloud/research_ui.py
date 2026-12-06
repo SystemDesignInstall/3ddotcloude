@@ -262,6 +262,28 @@ class ResearchMixin:
                 ['--job',job,'--output',out,'--openmvs-dir',engine,
                  '--threads',threads,'--batch-size',batch],shard_codes=selected)
 
+    def start_resumable_depth(self):
+        if self.research_busy() or self.dense_queue_running():
+            return
+        codes = [getattr(self,'node_code',''),*getattr(self,'dense_node_codes',[])]
+        settings = DistributedSettingsDialog(self.root,codes,self.threads.get()).result
+        if settings is None:
+            return
+        job,engine,threads,batch,selected = settings
+        if not messagebox.askyesno('Контрольные результаты',
+                'Выберите отдельную папку для хранения готовых пакетов. '
+                'Она сохраняется после завершения и может занимать много места. '
+                'Для продолжения выберите ту же папку и исходный размер пакета.',parent=self.root):
+            return
+        resume = filedialog.askdirectory(title='Папка контрольных результатов',parent=self.root)
+        if not resume:
+            return
+        out = self.research_destination('distributed-depth')
+        if out is not None:
+            self.start_research('distributed-depth',out,
+                ['--job',job,'--output',out,'--openmvs-dir',engine,
+                 '--threads',threads,'--batch-size',batch,'--resume-dir',resume],shard_codes=selected)
+
     def research_busy(self):
         return self.process or self.installing or self.detecting_hardware
 
