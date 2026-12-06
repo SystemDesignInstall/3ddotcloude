@@ -29,7 +29,7 @@ class DispatcherTests(unittest.TestCase):
         self.plan = make_plan(manifest,[1,2,3,4],self.engines,[1,1],1)
         self.plan_dir.mkdir()
         write_report(self.plan_dir,"plan.json",self.plan)
-        self.nodes = [Pairing("127.0.0.1",p,"a"*64,"b"*32) for p in (8001,8002)]
+        self.nodes = [Pairing("127.0.0.1",p,str(p-8000)*64,"b"*32) for p in (8001,8002)]
         self.calls = []
         self.lock = threading.Lock()
         self.fail = set()
@@ -77,6 +77,16 @@ class DispatcherTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertEqual(result["missing"],[0,1,2,3])
         self.assertEqual(self.calls,[])
+
+    def test_local_worker_can_finish_when_all_remotes_disabled(self):
+        self.disabled = {8001,8002}
+        def local(index,target):
+            self.submit(self.job,self.plan_dir,index,target,
+                        Pairing("127.0.0.1",9000,"c"*64,"d"*32),lambda:None)
+        with patch("shard_dispatcher.capability",side_effect=self.health):
+            result = dispatch(self.job,self.plan_dir,self.output,self.nodes,local_execute=local)
+        self.assertTrue(result["complete"])
+        self.assertEqual(sorted(self.calls),[(i,9000) for i in range(4)])
 
     def test_duplicate_node_rejected(self):
         self.nodes = [self.nodes[0],self.nodes[0]]
