@@ -277,6 +277,16 @@ if __name__ == "__main__":
         with running_node([str(args.executable)], lan_root, "photo-to-glb") as (_, _, code):
             check_model(args.executable, args.images, args.output, args.openmvs, node_code=code)
         check_model(args.executable, args.images, args.output, args.openmvs, quality="detail")
+        portable_job = args.output / "portable-job"
+        portable_result = args.output / "portable-result"
+        subprocess.run([str(args.executable), "--dense-job", "create", "--workspace",
+                        str(args.output / "dense" / "dense_workspace"), "--output", str(portable_job)],
+                       check=True, timeout=120)
+        subprocess.run([str(args.executable), "--dense-job", "run", "--job", str(portable_job),
+                        "--output", str(portable_result), "--openmvs-dir", str(args.openmvs), "--threads", "4"],
+                       check=True, timeout=900)
+        subprocess.run([str(args.executable), "--dense-job", "verify", "--job", str(portable_job),
+                        "--result", str(portable_result)], check=True, timeout=120)
         check_textured_glb(args.executable, args.output, args.openmvs)
         check_opencl_no_gpu(args.executable, args.images, args.output, args.colmap_cl)
         check_cr2(args.executable, args.cr2_sample, args.output)
