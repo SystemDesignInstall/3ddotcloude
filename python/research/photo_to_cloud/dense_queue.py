@@ -42,7 +42,8 @@ class DenseQueue:
 
     def rows(self):
         with self.connect() as db:
-            return [dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY created, id")]
+            # SQLite insertion order is stable even when wall-clock timestamps tie or move backward.
+            return [dict(row) for row in db.execute("SELECT * FROM jobs ORDER BY rowid")]
 
     def add(self, source, output_parent, job_id):
         source, parent = Path(source).resolve(), Path(output_parent).resolve()

@@ -57,6 +57,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y autoconf-archive autoconf automake bison libtool libltdl-dev pkg-config ninja-build nasm libxmu-dev libdbus-1-dev libxtst-dev libxi-dev libxinerama-dev libxcursor-dev xorg-dev libgl-dev libglu1-mesa-dev
+          # libsystemd (a transitive OpenCV dependency) invokes Python via Meson.
+          # Cover both the system interpreter and the selected setup-python interpreter.
+          sudo apt-get install -y python3-jinja2
+          python -m pip install Jinja2==3.1.6
+          /usr/bin/python3 -c "import jinja2; print(jinja2.__version__)"
+          python -c "import jinja2; print(jinja2.__version__)"
           native-vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore dependency binary cache
         uses: actions/cache@v4
