@@ -25,6 +25,7 @@ set(SPATIAL_UNIT_TESTS
   unit/test_process_executor.cpp
   unit/test_remote_attempt_fence.cpp
   unit/test_remote_event_gate.cpp
+  unit/test_remote_event_wire.cpp
   unit/test_engine_e2e.cpp
   unit/test_pipeline.cpp
   unit/test_mock_pipeline_e2e.cpp
