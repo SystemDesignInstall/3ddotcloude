@@ -999,7 +999,7 @@ class App(ResearchMixin):
             try:
                 self.cancel_requested = True
                 if self.current_task in ("research-dense-create", "research-dense-send", "research-hip-replay",
-                                         "research-optimize-glb", "research-export-copc"):
+                                         "research-optimize-glb", "research-export-copc", "research-clean-statistical"):
                     self.cancel_file.write_text("cancel\n", encoding="ascii")
                 elif self.current_task and self.current_task.startswith("research-"):
                     # Research workers write only to new output directories.

@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 
-LABELS = {'hip': 'COLMAP HIP', 'gltfpack': 'gltfpack', 'pdal': 'PDAL'}
+LABELS = {'hip': 'COLMAP HIP', 'gltfpack': 'gltfpack', 'pdal': 'PDAL', 'open3d_python': 'Open3D Python'}
 SCHEMA = 'spatial.photo.engine-preferences.v1'
 MAX_BYTES = 64 * 1024
 
@@ -19,7 +19,7 @@ def preferences_path():
     return base/'SpatialPhotoCloud'/'external-engines.json'
 
 
-def native_path(value):
+def native_path(value, *, preserve_path=False):
     """Return canonical path only for an existing, plausible native program."""
     if not isinstance(value, (str, Path)) or not str(value) or len(str(value)) > 4096:
         return None
@@ -27,14 +27,14 @@ def native_path(value):
         path = Path(value).expanduser()
         if not path.is_absolute():
             return None
-        path = path.resolve(strict=True)
-        if not path.is_file() or path.suffix.casefold() in ('.bat', '.cmd', '.ps1', '.sh', '.py', '.lnk'):
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file() or path.suffix.casefold() in ('.bat', '.cmd', '.ps1', '.sh', '.py', '.lnk'):
             return None
         if os.name == 'nt' and path.suffix.casefold() != '.exe':
             return None
         if os.name != 'nt' and not os.access(path, os.X_OK):
             return None
-        return path
+        return path if preserve_path else resolved
     except (OSError, RuntimeError, ValueError):
         return None
 
@@ -80,6 +80,6 @@ def inventory(paths):
     result = {}
     for key in LABELS:
         value = paths.get(key)
-        result[key] = {'configured': bool(value), 'available': native_path(value) is not None,
+        result[key] = {'configured': bool(value), 'available': native_path(value, preserve_path=key == 'open3d_python') is not None,
                        'path': value or '', 'verified': False}
     return result

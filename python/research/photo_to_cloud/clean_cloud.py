@@ -21,11 +21,17 @@ def open3d_statistical_indices(points, neighbors, std_ratio):
     cloud = o3d.geometry.PointCloud()
     cloud.points = o3d.utility.Vector3dVector(np.ascontiguousarray(points, dtype=np.float64))
     _, raw = cloud.remove_statistical_outlier(nb_neighbors=neighbors, std_ratio=std_ratio)
+    return validate_indices(raw, len(points))
+
+
+def validate_indices(raw, point_count):
     indices = np.asarray(raw)
+    if indices.ndim != 1:
+        raise ValueError('Invalid Open3D index dimensions')
     if not len(indices):
         return np.empty(0, dtype=np.int64)
     if (indices.ndim != 1 or indices.dtype.kind not in "iu"
-            or np.any(indices >= len(points)) or np.any(indices < 0)
+            or np.any(indices >= point_count) or np.any(indices < 0)
             or len(np.unique(indices)) != len(indices)):
         raise ValueError("Open3D returned invalid inlier indices")
     return np.sort(indices.astype(np.int64))
@@ -33,7 +39,8 @@ def open3d_statistical_indices(points, neighbors, std_ratio):
 
 def select_vertices(points, *, deduplicate=False, voxel=0.0, radius=0.0,
                     min_neighbors=3, min_retained=0.1,
-                    statistical_neighbors=0, statistical_std_ratio=2.0):
+                    statistical_neighbors=0, statistical_std_ratio=2.0,
+                    open3d_python=None, cancel_file=None):
     p = np.asarray(points, dtype=np.float64)
     if p.ndim != 2 or p.shape[1] != 3 or not len(p) or not np.isfinite(p).all():
         raise ValueError('Expected finite nonempty XYZ')
@@ -61,7 +68,13 @@ def select_vertices(points, *, deduplicate=False, voxel=0.0, radius=0.0,
     if statistical_neighbors:
         if len(ids) <= statistical_neighbors:
             raise ValueError('Too few retained points for statistical filtering')
-        ids = ids[open3d_statistical_indices(p[ids], statistical_neighbors, statistical_std_ratio)]
+        if open3d_python is None:
+            selected = open3d_statistical_indices(p[ids], statistical_neighbors, statistical_std_ratio)
+        else:
+            from open3d_bridge import external_indices
+            selected = validate_indices(external_indices(p[ids], statistical_neighbors,
+                statistical_std_ratio, open3d_python, cancel_file), len(ids))
+        ids = ids[selected]
         counts['after_statistical'] = len(ids)
     if voxel > 0 and len(ids):
         # Fixed origin in the input coordinate system; do not shift on cropping.
@@ -88,7 +101,10 @@ def select_vertices(points, *, deduplicate=False, voxel=0.0, radius=0.0,
 
 def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
           min_neighbors=3, min_retained=0.1, point_limit=10000000, merge_report=None,
-          statistical_neighbors=0, statistical_std_ratio=2.0):
+          statistical_neighbors=0, statistical_std_ratio=2.0,
+          open3d_python=None, cancel_file=None):
+    from reconstruct import check_cancel
+    check_cancel(cancel_file)
     source, output = Path(source), Path(output)
     if output.exists() or not isinstance(point_limit, int) or point_limit < 1:
         raise ValueError('Output directory must be new; point limit must be positive')
@@ -107,7 +123,9 @@ def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
     ids, counts = select_vertices(xyz(data), deduplicate=deduplicate, voxel=voxel,
                                  radius=radius, min_neighbors=min_neighbors, min_retained=min_retained,
                                  statistical_neighbors=statistical_neighbors,
-                                 statistical_std_ratio=statistical_std_ratio)
+                                 statistical_std_ratio=statistical_std_ratio,
+                                 open3d_python=open3d_python, cancel_file=cancel_file)
+    check_cancel(cancel_file)
     dtype = np.dtype([(n, types[n]) for n in data.dtype.names]).newbyteorder('<')
     names = {'i1':'char','u1':'uchar','i2':'short','u2':'ushort','i4':'int','u4':'uint','f4':'float','f8':'double'}
     output.mkdir(exist_ok=False)
@@ -117,6 +135,7 @@ def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
         header += [f'property {names[types[n]]} {n}' for n in dtype.names] + ['end_header']
         f.write(('\n'.join(header)+'\n').encode('ascii'))
         for start in range(0, len(ids), 100000):
+            check_cancel(cancel_file)
             data[ids[start:start+100000]].astype(dtype, copy=False).tofile(f)
     if digest(source) != source_hash:
         raise ValueError('Input changed during cleanup')
@@ -129,12 +148,14 @@ def clean(source, output, *, deduplicate=False, voxel=0.0, radius=0.0,
                                   statistical_neighbors=statistical_neighbors,
                                   statistical_std_ratio=statistical_std_ratio),
                   statistical_backend='Open3D 0.19.0 CPU' if statistical_neighbors else None,
+                  statistical_execution=('external_python' if open3d_python is not None else 'local_python') if statistical_neighbors else None,
                   coordinate_units='meters_hint' if 'comment SpatialPhotoCloud units meters' in hints else 'unknown',
                   numpy=np.__version__, scipy=scipy.__version__,
                   policy='first exact XYZ; radius counts other retained vertices; optional Open3D statistical inlier selection before voxel sampling; nearest measured vertex to voxel centroid; first index on ties',
                   limitations=['May remove valid sparse features; no semantic filtering',
                                'All retained vertex attributes copied; conflicting duplicates discarded',
                                'No independent accuracy validation; non-vertex metadata not preserved'])
+    check_cancel(cancel_file)
     tmp = output / 'report.json.tmp'
     tmp.write_text(json.dumps(report, indent=2, allow_nan=False)+'\n', encoding='utf-8')
     tmp.rename(output / 'report.json')
@@ -155,6 +176,8 @@ def main():
     p.add_argument('--statistical-neighbors', type=int, default=0,
                    help='Open3D statistical outlier filter; 0 disables, 2–256 enables')
     p.add_argument('--statistical-std-ratio', type=float, default=2.0)
+    p.add_argument('--open3d-python', type=Path)
+    p.add_argument('--cancel-file', type=Path)
     try:
         print(json.dumps(clean(**vars(p.parse_args())), indent=2, allow_nan=False))
     except (ValueError, TypeError, OSError, KeyError) as error:

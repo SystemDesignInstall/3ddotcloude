@@ -109,7 +109,7 @@ def main(argv=None):
     automatic.add_argument('--translation-limit', required=True, type=float)
     automatic.add_argument('--rotation-limit-deg', required=True, type=float)
     automatic.add_argument('--allow-bridges', action='store_true')
-    cleanup = sub.add_parser('clean')
+    cleanup = sub.add_parser('clean', aliases=['clean-statistical'])
     cleanup.add_argument('source', type=Path)
     cleanup.add_argument('output', type=Path)
     cleanup.add_argument('--voxel', type=float, default=0.0)
@@ -118,6 +118,8 @@ def main(argv=None):
     cleanup.add_argument('--statistical-neighbors', type=int, default=0)
     cleanup.add_argument('--statistical-std-ratio', type=float, default=2.0)
     cleanup.add_argument('--min-retained', type=float, default=.1)
+    cleanup.add_argument('--open3d-python', type=Path)
+    cleanup.add_argument('--cancel-file', type=Path)
     for name in ('optimize-glb', 'export-copc'):
         export = sub.add_parser(name)
         for arg in ('source', 'output', 'engine'):
@@ -169,7 +171,23 @@ def main(argv=None):
             report = export_sessions(**args)
         else:
             from clean_cloud import clean
-            report = clean(**args, deduplicate=True)
+            from reconstruct import ReconstructionCancelled, check_cancel
+            try:
+                if operation == 'clean-statistical':
+                    import tempfile
+                    from portable_dense import new_destination, publish_directory
+                    dest = new_destination(args.pop('output'), args['source'].resolve())
+                    with tempfile.TemporaryDirectory(prefix='.statistical-', dir=dest.parent) as temp:
+                        stage = Path(temp)/'result'
+                        report = clean(**args, output=stage, deduplicate=True)
+                        check_cancel(args.get('cancel_file'))
+                        publish_directory(stage, dest)
+                else:
+                    if args.get('open3d_python') is not None:
+                        raise ValueError('Use clean-statistical for an external Open3D interpreter')
+                    report = clean(**args, deduplicate=True)
+            except ReconstructionCancelled:
+                return 130
         print(json.dumps(report, indent=2, allow_nan=False), flush=True)
         return 0
     except Exception as error:

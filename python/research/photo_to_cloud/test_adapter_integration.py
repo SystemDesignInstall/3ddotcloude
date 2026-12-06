@@ -72,10 +72,10 @@ class ExportIntegrationTests(unittest.TestCase):
         ui.process = None
         ui.installing = ui.detecting_hardware = False
         ui.root = Mock()
-        with patch('research_ui.sys.frozen', True, create=True), patch('research_ui.messagebox.showinfo') as info, patch('research_ui.filedialog.askopenfilename') as dialog:
+        with patch('research_ui.sys.frozen', True, create=True), patch('research_ui.messagebox.showinfo') as info, patch.object(ui, 'select_research_engine', return_value=None) as dialog:
             ui.statistical_cleanup_scan()
         info.assert_called_once()
-        dialog.assert_not_called()
+        dialog.assert_called_once()
 
 
 if __name__ == '__main__':

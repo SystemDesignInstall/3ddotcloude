@@ -321,7 +321,7 @@ class ResearchMixin:
     def select_research_engine(self, key, title):
         from engine_preferences import native_path, save
         paths = getattr(self, 'engine_paths', {})
-        previous = native_path(paths.get(key))
+        previous = native_path(paths.get(key), preserve_path=key == 'open3d_python')
         options = {}
         if previous is not None:
             options = {'initialdir': str(previous.parent), 'initialfile': previous.name}
@@ -329,7 +329,7 @@ class ResearchMixin:
             filetypes=[('Программа', '*.exe'), ('Все файлы', '*')], **options)
         if not value:
             return None
-        selected = native_path(value)
+        selected = native_path(value, preserve_path=key == 'open3d_python')
         if selected is None:
             messagebox.showerror('Движок не найден', 'Выберите существующий исполняемый файл, не скрипт.', parent=self.root)
             return None
@@ -410,14 +410,17 @@ class ResearchMixin:
     def statistical_cleanup_scan(self):
         if self.research_busy() or self.dense_queue_running():
             return
-        # The portable executable intentionally does not distribute Open3D.
         import importlib.util
+        extra = []
         if getattr(sys, 'frozen', False) or importlib.util.find_spec('open3d') is None:
             messagebox.showinfo('Open3D — опциональный движок',
-                'Для статистической очистки запустите исходное приложение в отдельном '
-                'Python 3.12 окружении с Open3D 0.19.0. Обычная очистка PLY доступна без него.',
+                'Выберите доверенный python.exe из отдельного окружения Python 3.12 '
+                'с установленным open3d==0.19.0. Обычная очистка PLY не требует этого движка.',
                 parent=self.root)
-            return
+            engine = self.select_research_engine('open3d_python', 'Python 3.12 с Open3D 0.19.0')
+            if not engine:
+                return
+            extra = ['--open3d-python', engine]
         source = self.research_pick_ply('Облако для статистической очистки')
         if not source:
             return
@@ -435,8 +438,8 @@ class ResearchMixin:
             return
         out = self.research_destination('clean-statistical')
         if out is not None:
-            self.start_research('clean', out, [source, out, '--statistical-neighbors', neighbors,
-                '--statistical-std-ratio', ratio, '--min-retained', retained/100])
+            self.start_research('clean-statistical', out, [source, out, '--statistical-neighbors', neighbors,
+                '--statistical-std-ratio', ratio, '--min-retained', retained/100, *extra])
 
     def replay_hip_dense(self):
         if self.research_busy() or self.dense_queue_running():
@@ -517,7 +520,7 @@ class ResearchMixin:
             environment['SPATIAL_PHOTO_NODE'] = node_code
         command = (dense_job_command(dense_action, args, cancel_file) if dense_action
                    else research_command(operation, [*args, '--cancel-file', cancel_file]
-                                         if operation in ('hip-replay', 'optimize-glb', 'export-copc') else args))
+                                         if operation in ('hip-replay', 'optimize-glb', 'export-copc', 'clean-statistical') else args))
         try:
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
