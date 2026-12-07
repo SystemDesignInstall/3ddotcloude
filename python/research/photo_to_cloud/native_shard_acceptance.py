@@ -13,7 +13,7 @@ import subprocess
 import time
 
 from dense_comparison import compare_points, read_dense_xyz
-from initial_depth_refine import native_reuse_log, validate_reuse
+from initial_depth_refine import MAX_LOG, native_reuse_log, validate_reuse
 from depth_checkpoint import camera_ids, inspect_dmap
 from generate_test_images import generate
 from portable_dense import canonical, sha_file
@@ -30,6 +30,24 @@ def execute(command, cwd, log, *, expect_success=True):
         print(text[-12000:], flush=True)
         raise RuntimeError(f"Unexpected native exit code {process.returncode}: {log.name}")
     return round(time.monotonic()-started,3), text
+
+
+def native_densifier_text(work):
+    # Native Windows builds can leave redirected stdout empty. OpenMVS keeps
+    # a separate file log in this fresh working directory.
+    log = native_reuse_log(work)
+    if log.stat().st_size > MAX_LOG:
+        raise ValueError("Native log exceeded limit")
+    return log.read_text(encoding="utf-8", errors="replace")
+
+
+def validate_shard_log(work, captured, group):
+    native = native_densifier_text(work)
+    queue = re.findall(r"Spatial reference queue: (\d+) images\b", native)
+    if queue != [str(len(group))]:
+        raise ValueError(f"{work.name}: native queue sizes {queue}; expected {len(group)}")
+    if any("Spatial cached initial depth-map:" in text for text in (native, captured)):
+        raise ValueError(f"{work.name}: a fresh shard unexpectedly reused an existing map")
 
 
 def collect_maps(folder, assigned, all_ids):
@@ -88,7 +106,8 @@ def acceptance(engine, root):
     mono_seconds, mono_log = execute([densifier,"-i",mono_scene,"-o",mono_dir/"dense.mvs",
         "--max-threads","4",*common,"--fusion-mode","0","--geometric-iters","2"],
         mono_dir,mono_dir/"dense.log")
-    if "Spatial cached initial depth-map:" in mono_log:
+    if any("Spatial cached initial depth-map:" in text
+           for text in (native_densifier_text(mono_dir), mono_log)):
         raise ValueError("Fresh monolithic baseline reused an initial depth map")
     mono_wall_seconds = round(time.monotonic()-mono_started,3)
 
@@ -98,10 +117,7 @@ def acceptance(engine, root):
         elapsed,log = execute([densifier,"-i",scene,"-o",work/"depth.mvs","--max-threads","2",*common,
                     "--fusion-mode","1","--geometric-iters","0","--spatial-reference-ids",*group],
                     work,work/"depth.log")
-        if "Spatial reference queue:" not in log:
-            raise ValueError("Native selector was not observed")
-        if "Spatial cached initial depth-map:" in log:
-            raise ValueError("A fresh shard unexpectedly reused an existing map")
+        validate_shard_log(work,log,group)
         return collect_maps(work,set(group),ids),elapsed
 
     started = time.monotonic()
