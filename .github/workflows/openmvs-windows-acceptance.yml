@@ -2,7 +2,9 @@ name: Patched OpenMVS Windows x64 acceptance
 on:
   push:
     branches: [verification/openmvs-windows-x64-20261206]
-    paths: ['.github/workflows/openmvs-windows-acceptance.yml']
+    paths:
+      - '.github/workflows/openmvs-windows-acceptance.yml'
+      - 'python/research/photo_to_cloud/native_shard_acceptance.py'
   workflow_dispatch:
 permissions:
   contents: read
