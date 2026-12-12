@@ -1053,6 +1053,9 @@ def main() -> int:
     if sys.argv[1:2] == ["--benchmark-cpu"]:
         from benchmark_cpu import main as cpu_benchmark_main
         return cpu_benchmark_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--benchmark-dense"]:
+        from benchmark_dense import main as dense_benchmark_main
+        return dense_benchmark_main(sys.argv[2:])
     if sys.argv[1:2] == ["--benchmark-report"]:
         from benchmark_report import main as benchmark_main
         return benchmark_main(sys.argv[2:])
