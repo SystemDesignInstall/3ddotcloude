@@ -1050,6 +1050,9 @@ def main() -> int:
     if sys.argv[1:2] == ["--dense-job"]:
         from portable_dense import main as dense_job_main
         return dense_job_main(sys.argv[2:])
+    if sys.argv[1:2] == ["--benchmark-cpu"]:
+        from benchmark_cpu import main as cpu_benchmark_main
+        return cpu_benchmark_main(sys.argv[2:])
     if sys.argv[1:2] == ["--benchmark-report"]:
         from benchmark_report import main as benchmark_main
         return benchmark_main(sys.argv[2:])
