@@ -1,0 +1,5 @@
+# Native engine process boundary
+
+The separate engine launchers used by reconstruction, texturing, HIP replay, gltfpack, PDAL and the optional external Open3D interpreter share native_process.py. The frozen Windows worker clears its private PyInstaller DLL directory for creation of a separately installed engine and restores the directory afterwards. On POSIX, frozen loader paths are restored to the original environment when available; the process starts in a separate session. Only the external Python interpreter removes PYTHONHOME/PYTHONPATH. The application environment is not mutated. Cancellation uses the existing process-tree termination strategy from the Open3D bridge.
+
+These workers launch native programs serially; Windows DLL configuration is process-global. This is not a sandbox, an engine compatibility test, or a certification of GPU use. It does not change frozen self-worker launches or the specialized OpenCL backend launcher. Native Windows acceptance and real external binaries remain required.

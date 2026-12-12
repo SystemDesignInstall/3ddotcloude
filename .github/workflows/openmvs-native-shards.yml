@@ -1,0 +1,103 @@
+name: Experimental OpenMVS CPU shard native acceptance
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'python/research/photo_to_cloud/openmvs_shard_patch.py'
+      - 'python/research/photo_to_cloud/native_shard_acceptance.py'
+      - 'python/research/photo_to_cloud/depth_checkpoint.py'
+      - 'python/research/photo_to_cloud/dense_comparison.py'
+      - '.github/workflows/openmvs-native-shards.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-shards-${{ github.ref }}
+  # A dependency build can take an hour; retain the running native experiment.
+  cancel-in-progress: false
+
+jobs:
+  native-shards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PYTHONUTF8: '1'
+      VCPKG_FEATURE_FLAGS: manifests,binarycaching,registries
+      VCPKG_MAX_CONCURRENCY: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch exact OpenMVS source
+        uses: actions/checkout@v4
+        with:
+          repository: cdcseacave/openMVS
+          ref: 58117204c86bbb11a0b25b26a8987676cf11274d
+          path: openmvs-native
+          submodules: recursive
+          persist-credentials: false
+      - name: Validate and apply pinned patch
+        run: |
+          python python/research/photo_to_cloud/openmvs_shard_patch.py --source openmvs-native --output spatial-reference.patch
+          git -C openmvs-native apply --check ../spatial-reference.patch
+          git -C openmvs-native apply ../spatial-reference.patch
+          git -C openmvs-native diff --check
+      - name: Fetch pinned upstream vcpkg revision
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0
+          path: native-vcpkg
+          persist-credentials: false
+      - name: Install native build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf-archive autoconf automake bison libtool libltdl-dev pkg-config ninja-build nasm libxmu-dev libdbus-1-dev libxtst-dev libxi-dev libxinerama-dev libxcursor-dev xorg-dev libgl-dev libglu1-mesa-dev
+          # libsystemd (a transitive OpenCV dependency) invokes Python via Meson.
+          # Cover both the system interpreter and the selected setup-python interpreter.
+          sudo apt-get install -y python3-jinja2
+          python -m pip install Jinja2==3.1.6
+          /usr/bin/python3 -c "import jinja2; print(jinja2.__version__)"
+          python -c "import jinja2; print(jinja2.__version__)"
+          native-vcpkg/bootstrap-vcpkg.sh -disableMetrics
+      - name: Restore dependency binary cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: openmvs-cpu-ubuntu24-ef7dbf94-${{ hashFiles('openmvs-native/vcpkg.json') }}
+      - name: Configure CPU-only OpenMVS
+        run: |
+          cmake -S openmvs-native -B native-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/native-vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET=x64-linux-release \
+            -DOpenMVS_USE_CUDA=OFF -DOpenMVS_BUILD_VIEWER=OFF \
+            -DOpenMVS_USE_PYTHON=OFF -DOpenMVS_USE_BREAKPAD=OFF \
+            -DOpenMVS_ENABLE_TESTS=OFF -DOpenMVS_ENABLE_IPO=OFF
+      - name: Build native densifier and COLMAP interface
+        run: cmake --build native-build --target DensifyPointCloud InterfaceCOLMAP --parallel 2
+      - name: Install acceptance dependencies
+        run: python -m pip install -r python/research/photo_to_cloud/requirements.txt
+      - name: Run two isolated native shard processes and global fusion
+        shell: bash
+        run: |
+          engine="$(find "$PWD/native-build" -type f -name DensifyPointCloud -executable -print -quit)"
+          test -n "$engine"
+          test -x "$(dirname "$engine")/InterfaceCOLMAP"
+          python python/research/photo_to_cloud/native_shard_acceptance.py --engine "$(dirname "$engine")" --output "${{ runner.temp }}/native-shard-test"
+      - name: Publish patch and acceptance diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenMVS-Native-Shard-Research
+          path: |
+            spatial-reference.patch
+            ${{ runner.temp }}/native-shard-test/**/*.log
+            ${{ runner.temp }}/native-shard-test/acceptance.json
+          if-no-files-found: warn
+          retention-days: 14
