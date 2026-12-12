@@ -124,7 +124,7 @@ def recommended_threads(cpu_count: int | None = None,
     memory = total_physical_memory_bytes() if memory_bytes is None else memory_bytes
     memory_limit = AUTO_THREAD_CAP
     if memory:
-        memory_limit = max(1, int(int(memory) / (4 * GIB) + 0.5))
+        memory_limit = max(1, int(memory) // (4 * GIB))
     return max(1, min(AUTO_THREAD_CAP, logical, physical, memory_limit))
 
 
@@ -164,11 +164,12 @@ def opencl_gpu_inventory() -> list[dict]:
     found = []
     for platform_index, platform_item in enumerate(platforms):
         try:
-            devices = platform_item.get_devices(device_type=gpu_type)
+            devices = platform_item.get_devices(device_type=cl.device_type.ALL)
         except Exception:
             continue
         for device_index, device in enumerate(devices):
-            if not getattr(device, "available", False):
+            # Keep indices in the full device list, as COLMAP-CL does.
+            if not getattr(device, "available", False) or not (device.type & gpu_type):
                 continue
             memory = int(getattr(device, "global_mem_size", 0) or 0)
             found.append({
@@ -251,7 +252,18 @@ def run_opencl_probe(verify: bool = True, timeout_seconds: int = 35) -> dict:
                 "error": f"не удалось запустить диагностику OpenCL: {exc}"}
     try:
         payload = json.loads(result.stdout.strip().splitlines()[-1])
-        if isinstance(payload, dict):
+        if isinstance(payload, dict) and isinstance(payload.get("gpus"), list):
+            # A crashed child may have printed a success record before dying.
+            # Do not advertise a verified GPU unless the process completed cleanly.
+            verified = payload.get("verified_amd_gpu")
+            error = payload.get("error")
+            if result.returncode != 0:
+                return {"gpus": payload["gpus"], "verified_amd_gpu": None,
+                        "error": error if isinstance(error, str) and error else
+                        f"OpenCL диагностика завершилась с кодом {result.returncode}"}
+            if not verify or error or not isinstance(verified, dict):
+                return {"gpus": payload["gpus"], "verified_amd_gpu": None,
+                        "error": error}
             return payload
     except (IndexError, json.JSONDecodeError):
         pass

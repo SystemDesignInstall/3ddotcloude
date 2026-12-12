@@ -71,9 +71,14 @@ def copy_configs(source, workspace, image_names, check):
 def replay(source: Path, destination: Path, colmap: Path, *, gpu_index: int = 0,
            max_image_size: int = 1600, threads: int = 8, iterations: int = 5,
            geometric: bool = True, cancel_file: Path | None = None,
-           runner=run_program) -> dict:
+           runner=run_program, backend_kind: str = "hip") -> dict:
     """Run on a private copy. Successful execution alone does not certify HIP."""
-    if (type(gpu_index) is not int or not 0 <= gpu_index <= 63
+    if backend_kind not in {"hip", "opencl"}:
+        raise ValueError("Unknown COLMAP replay backend")
+    if backend_kind == "opencl" and (runner is run_program or geometric):
+        raise ValueError("OpenCL requires its device-checking runner and photometric mode")
+    max_gpu_index = 2147483647 if backend_kind == "opencl" else 63
+    if (type(gpu_index) is not int or not 0 <= gpu_index <= max_gpu_index
             or not 320 <= max_image_size <= 8192
             or not 1 <= threads <= MAX_THREADS or not 1 <= iterations <= 20):
         raise ValueError("Invalid GPU index, resolution, threads or iteration count")
@@ -123,7 +128,7 @@ def replay(source: Path, destination: Path, colmap: Path, *, gpu_index: int = 0,
             raise ValueError("COLMAP executable changed during run")
         report = {
             "schema": "spatial.photo.colmap-dense-replay.v1",
-            "backend": "external COLMAP; HIP requested, GPU execution not certified",
+            "backend": f"external COLMAP; {backend_kind.upper()} requested, GPU execution not certified by replay",
             "gpu_verified": False,
             "executable": exe_record,
             "input_files": entries,
