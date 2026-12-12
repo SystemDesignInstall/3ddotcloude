@@ -1,4 +1,6 @@
 import unittest
+import json
+from types import SimpleNamespace
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -14,6 +16,8 @@ class HardwareProfileTests(unittest.TestCase):
         self.assertEqual(hardware_profile.recommended_threads(16, 64 * gib, 8), 8)
         self.assertEqual(hardware_profile.recommended_threads(8, 64 * gib, 4), 4)
         self.assertEqual(hardware_profile.recommended_threads(32, 2 * gib, 16), 1)
+        self.assertEqual(hardware_profile.recommended_threads(32, 7 * gib, 16), 1)
+        self.assertEqual(hardware_profile.recommended_threads(32, 63 * gib, 16), 15)
 
     def test_opencl_is_recommended_only_when_gpu_and_colmap_are_verified(self):
         gpu = {"name": "AMD Radeon RX 7900 XTX", "vendor": "AMD", "memory_bytes": 24 * 1024 ** 3}
@@ -77,6 +81,40 @@ class HardwareProfileTests(unittest.TestCase):
 
         self.assertIsNone(profile["verified_amd_gpu"])
         self.assertIn("не завершилась за 12 секунд", profile["error"])
+
+    def test_inventory_keeps_full_device_indices(self):
+        gpu = SimpleNamespace(type=4, available=True, name="RX 7900 XTX",
+                              vendor="AMD", global_mem_size=24 * 1024 ** 3)
+        cpu = SimpleNamespace(type=2, available=True)
+        platform = SimpleNamespace(get_devices=lambda device_type: [cpu, gpu]
+                                   if device_type == 0xFFFFFFFF else [gpu])
+        cl = SimpleNamespace(device_type=SimpleNamespace(GPU=4, ALL=0xFFFFFFFF),
+                             get_platforms=lambda: [platform])
+        with patch.dict("sys.modules", {"pyopencl": cl}):
+            inventory = hardware_profile.opencl_gpu_inventory()
+        self.assertEqual(len(inventory), 1)
+        self.assertEqual(inventory[0]["device_index"], 1)
+        self.assertEqual(inventory[0]["memory_bytes"], 24 * 1024 ** 3)
+
+    def test_failed_child_never_certifies_gpu(self):
+        gpu = {"name": "RX 7900 XTX", "memory_bytes": 24 * 1024 ** 3}
+        stdout = json.dumps({"gpus": [gpu], "verified_amd_gpu": gpu, "error": None})
+        for code in (1, -11, 0xC0000005):
+            with self.subTest(code=code), patch.object(
+                    hardware_profile.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], code, stdout)):
+                result = hardware_profile.run_opencl_probe()
+            self.assertIsNone(result["verified_amd_gpu"])
+            self.assertIn(str(code), result["error"])
+            self.assertEqual(result["gpus"], [gpu])
+
+    def test_inventory_only_does_not_certify_gpu(self):
+        gpu = {"name": "RX 7900 XTX", "memory_bytes": 24 * 1024 ** 3}
+        stdout = json.dumps({"gpus": [gpu], "verified_amd_gpu": gpu, "error": None})
+        with patch.object(hardware_profile.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 0, stdout)):
+            self.assertIsNone(hardware_profile.run_opencl_probe(verify=False)["verified_amd_gpu"])
+            self.assertEqual(hardware_profile.run_opencl_probe()["verified_amd_gpu"], gpu)
 
 
 if __name__ == "__main__":
