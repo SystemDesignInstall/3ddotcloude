@@ -247,6 +247,25 @@ def check_cr2(executable: Path, sample: Path, root: Path) -> None:
     print(f"Packaged CR2 conversion: {source['model']}, focal {source['focal_length']}; COLMAP reads EXIF", flush=True)
 
 
+def check_benchmark_entrypoints(executable: Path) -> None:
+    """Verify both CLI dispatches in the same frozen application."""
+    for command, options in (
+        ("--benchmark-cpu", ("--images", "--threads", "--repeats", "--quality")),
+        ("--benchmark-dense", ("--workspace", "--hip", "--opencl", "--min-overlap")),
+    ):
+        help_result = subprocess.run([str(executable), command, "--help"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, encoding="utf-8", errors="replace", timeout=60)
+        if help_result.returncode or any(option not in help_result.stdout for option in options):
+            raise RuntimeError(f"Frozen benchmark dispatch failed: {command}: {help_result.stdout}")
+        invalid = subprocess.run([str(executable), command],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, encoding="utf-8", errors="replace", timeout=60)
+        if invalid.returncode != 2 or "required" not in invalid.stdout:
+            raise RuntimeError(f"Frozen benchmark argument validation failed: {command}: {invalid.stdout}")
+        print(f"Frozen benchmark entrypoint passed: {command}", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", required=True, type=Path)
@@ -261,6 +280,7 @@ if __name__ == "__main__":
     if args.images is not None and (args.colmap_cl is None or args.cr2_sample is None):
         parser.error("--images requires --colmap-cl and --cr2-sample")
     args.output.mkdir(parents=True, exist_ok=False)
+    check_benchmark_entrypoints(args.executable)
     if args.benchmark_images is not None:
         print("Comparing both profiles on the same real photographs", flush=True)
         check_model(args.executable, args.benchmark_images, args.output, args.openmvs)
